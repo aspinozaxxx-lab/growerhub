@@ -50,8 +50,9 @@ export const archiveCoordinator = async (coordinatorId) => {
   }
 };
 
-export const fetchCoordinatorOverview = (coordinatorId) => requestJson(
+export const fetchCoordinatorOverview = (coordinatorId, { signal } = {}) => requestJson(
   `/api/zigbee/coordinators/${encodeURIComponent(coordinatorId)}/overview`,
+  { signal },
 );
 
 export const fetchZigbeeHistory = (coordinatorId, ieeeAddress, property, hours = 24) => requestJson(

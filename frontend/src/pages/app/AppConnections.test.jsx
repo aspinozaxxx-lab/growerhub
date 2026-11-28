@@ -1,5 +1,5 @@
 import { Blob as NodeBlob } from 'node:buffer';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '../../api/selfService';
@@ -13,6 +13,7 @@ vi.mock('../../utils/analytics', () => ({ trackProductGoal: vi.fn() }));
 vi.mock('../../api/selfService', () => ({
   archiveCoordinator: vi.fn(), createCoordinator: vi.fn(),
   fetchCoordinators: vi.fn(), rotateCoordinatorCredentials: vi.fn(),
+  fetchCoordinatorOverview: vi.fn(), enablePermitJoin: vi.fn(),
 }));
 vi.mock('../../api/pushokConnection', () => ({
   fetchPushokAvailability: vi.fn(), fetchPushokConnection: vi.fn(),
@@ -41,6 +42,60 @@ afterEach(async () => {
 });
 
 describe('AppConnections', () => {
+  it('otkryvaet i zakryvaet set tolko vybrannogo koordinatora posle podtverzhdeniya ot Z2M', async () => {
+    const pending = { id: 'new-z2m', name: 'Second network', status: 'PROVISIONING', device_count: 0 };
+    api.fetchCoordinators.mockResolvedValue([{ ...coordinator, status: 'ONLINE' }, pending]);
+    const closed = { bridge: { state: 'online', permit_join: false } };
+    const opened = { bridge: { state: 'online', permit_join: true, permit_join_end: Date.now() + 180000 } };
+    api.fetchCoordinatorOverview.mockResolvedValue(closed);
+    api.enablePermitJoin.mockResolvedValue({ message: 'permit join command published' });
+    renderPage();
+    const card = (await screen.findByText(pending.name)).closest('article');
+    expect(within(card).getByText('Ждём связи')).toBeVisible();
+    expect(within(card).getByText(/первым свежим сообщением/)).toBeVisible();
+    fireEvent.click(within(card).getByRole('button', { name: 'Добавить Zigbee-устройство' }));
+    const dialog = within(screen.getByRole('dialog'));
+    const start = dialog.getByRole('button', { name: 'Включить сопряжение на 3 минуты' });
+    await waitFor(() => expect(start).toBeEnabled());
+    expect(api.enablePermitJoin).not.toHaveBeenCalled();
+    let reportOpen;
+    api.fetchCoordinatorOverview.mockImplementationOnce(() => new Promise(resolve => { reportOpen = resolve; }));
+    api.fetchCoordinatorOverview.mockResolvedValue(opened);
+    fireEvent.click(start);
+    expect(await dialog.findByText(/Ждём подтверждения/)).toBeVisible();
+    expect(start).toBeDisabled();
+    expect(dialog.queryByText(/Сопряжение открыто/)).toBeNull();
+    expect(api.enablePermitJoin).toHaveBeenCalledExactlyOnceWith(pending.id, 180);
+    reportOpen(opened);
+    expect(await dialog.findByText(/Сопряжение открыто до/)).toBeVisible();
+    api.fetchCoordinatorOverview.mockResolvedValue(closed);
+    fireEvent.click(dialog.getByRole('button', { name: 'Завершить сопряжение' }));
+    await waitFor(() => expect(api.enablePermitJoin).toHaveBeenNthCalledWith(2, pending.id, 0));
+    await waitFor(() => expect(dialog.getByRole('button', { name: 'Включить сопряжение на 3 минуты' })).toBeEnabled());
+    expect(api.fetchCoordinatorOverview.mock.calls.every(([id]) => id === pending.id)).toBe(true);
+  });
+
+  it('uchityvaet proshlyj srok, otkaz komandy i nedostupnye podklyucheniya', async () => {
+    const online = { id: 'active-z2m', name: 'Active network', status: 'ONLINE', transport: 'ZIGBEE2MQTT' };
+    const pushok = { id: 'pushok', name: 'Cloud hub', status: 'ONLINE', transport: 'PUSHOK_CLOUD' };
+    api.fetchCoordinators.mockResolvedValue([coordinator, pushok, online]);
+    api.fetchCoordinatorOverview.mockResolvedValue({ bridge: { state: 'online', permit_join: true, permit_join_end: Date.now() - 60000 } });
+    api.enablePermitJoin.mockRejectedValue(new Error('Ошибка отправки команды'));
+    renderPage();
+    const action = { name: 'Добавить Zigbee-устройство' };
+    expect(within((await screen.findByText(coordinator.name)).closest('article')).getByRole('button', action)).toBeDisabled();
+    expect(within(screen.getByText(pushok.name).closest('article')).queryByRole('button', action)).toBeNull();
+    fireEvent.click(within(screen.getByText(online.name).closest('article')).getByRole('button', action));
+    const start = screen.getByRole('button', { name: 'Включить сопряжение на 3 минуты' });
+    await waitFor(() => expect(start).toBeEnabled());
+    fireEvent.click(start);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Ошибка отправки команды');
+    expect(start).toBeEnabled();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Закрыть' }));
+    expect(api.fetchCoordinatorOverview.mock.calls[0][1].signal.aborted).toBe(true);
+    expect(api.enablePermitJoin).toHaveBeenCalledTimes(1);
+  });
+
   it('ne zakryvaet okno povtornoj privyazki pri obnovlenii spiska i daet vozobnovit ee', async () => {
     const pending = { id: 'synthetic-pushok', name: 'Test PushOk', hub_id: 'pushok-A1B2C3-1234', status: 'OFFLINE', transport: 'PUSHOK_CLOUD', device_count: 0, connection_status: 'PAIRING' };
     api.fetchCoordinators.mockResolvedValue([{ ...pending, connection_status: 'ERROR', connection_error: 'PAIRING_REQUIRED' }]);

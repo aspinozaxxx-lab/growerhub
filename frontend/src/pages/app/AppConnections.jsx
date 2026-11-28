@@ -7,6 +7,7 @@ import PushokPilot from '../../components/PushokPilot';
 import { pushokError } from '../../utils/pushokConnection';
 import NetworkCoordinatorPilot from '../../components/NetworkCoordinatorPilot';
 import CoordinatorSetup, { CoordinatorConnectionMode } from '../../components/CoordinatorSetup';
+import CoordinatorPairing from '../../components/CoordinatorPairing';
 import {
   archiveCoordinator,
   createCoordinator,
@@ -20,20 +21,22 @@ import { translateApp } from '../../locales/i18n';
 import { formatDateTimeDDMMYYYY } from '../../utils/formatters';
 
 const STATUS_LABELS = {
-  PROVISIONING: translateApp("Настраивается"),
-  OFFLINE: translateApp("Не в сети"),
-  ONLINE: translateApp("В сети"),
-  ERROR: translateApp("Ошибка"),
-  ARCHIVED: translateApp("В архиве"),
+  PROVISIONING: 'Настраивается',
+  OFFLINE: 'Не в сети',
+  ONLINE: 'В сети',
+  ERROR: 'Ошибка',
+  ARCHIVED: 'В архиве',
 };
 
 function AppConnections() {
   const [coordinators, setCoordinators] = useState([]);
+  const [pairingId, setPairingId] = useState(null);
   const [name, setName] = useState(translateApp("Дополнительный координатор"));
   const [setup, setSetup] = useState(null);
   const [connectionMode, setConnectionMode] = useState(null);
   const [busy, setBusy] = useState('loading');
   const [error, setError] = useState('');
+  const pairingCoordinator = coordinators.find((item) => item.id === pairingId);
 
   const load = async (background = false) => {
     try {
@@ -112,26 +115,48 @@ function AppConnections() {
       <section className="self-service-section">
         <h2>{translateApp("Ваши координаторы")}</h2>
         <div className="connection-list">
-          {coordinators.map((coordinator) => (
-            <article key={coordinator.id}>
-              <div><h3>{coordinator.name}</h3>
-                {coordinator.connection_error ? <p role="alert">{pushokError(coordinator.connection_error)}</p> : null}</div>
-              <span className={coordinator.status === 'ONLINE' ? 'status-chip is-online' : 'status-chip'}>{STATUS_LABELS[coordinator.status] || translateApp("Статус неизвестен")}</span>
-              <div className="connection-meta"><span>{translateApp('device_count', { count: coordinator.device_count })}</span><span>{coordinator.last_seen_at ? translateApp("Связь: {{value1}}", { value1: formatDateTimeDDMMYYYY(coordinator.last_seen_at) }) : translateApp("Ещё не подключался")}</span></div>
-              {coordinator.transport === 'PUSHOK_CLOUD' ? <div className="inline-actions"><PushokConnect coordinator={coordinator} onCreated={() => load()} /></div> : null}
-              <details className="connection-settings">
-                <summary>{translateApp('Настройки подключения')}</summary>
-                <p className="ym-hide-content">{coordinator.transport === 'PUSHOK_CLOUD' ? coordinator.hub_id : coordinator.base_topic}</p>
-                <div className="inline-actions">
-                  {coordinator.transport !== 'PUSHOK_CLOUD' ? <Button onClick={() => handleRotate(coordinator)} isLoading={busy === coordinator.id}>{translateApp("Новые данные доступа")}</Button> : null}
-                  <Button variant="danger" onClick={() => handleArchive(coordinator)} disabled={busy === coordinator.id}>{translateApp("Архивировать")}</Button>
+          {coordinators.map((coordinator) => {
+            const isZigbee = (coordinator.transport ?? 'ZIGBEE2MQTT') === 'ZIGBEE2MQTT';
+            const awaitingSignal = isZigbee && coordinator.status === 'PROVISIONING';
+            return (
+              <article key={coordinator.id}>
+                <div><h3>{coordinator.name}</h3>
+                  {coordinator.connection_error ? <p role="alert">{pushokError(coordinator.connection_error)}</p> : null}</div>
+                <span className={coordinator.status === 'ONLINE' ? 'status-chip is-online' : 'status-chip'}>
+                  {translateApp(awaitingSignal ? 'Ждём связи' : STATUS_LABELS[coordinator.status] || 'Статус неизвестен')}
+                </span>
+                <div className="connection-meta">
+                  <span>{translateApp('device_count', { count: coordinator.device_count })}</span>
+                  {awaitingSignal
+                    ? <span>{translateApp('Статус обновится с первым свежим сообщением от Zigbee2MQTT. При подключении модуль может сначала передать сохранённые данные.')}</span>
+                    : <span>{coordinator.last_seen_at ? translateApp("Связь: {{value1}}", { value1: formatDateTimeDDMMYYYY(coordinator.last_seen_at) }) : translateApp("Ещё не подключался")}</span>}
                 </div>
-              </details>
-            </article>
-          ))}
+                {isZigbee && (
+                  <div className="inline-actions">
+                    <Button onClick={() => setPairingId(coordinator.id)} disabled={!awaitingSignal && coordinator.status !== 'ONLINE'}>
+                      {translateApp('Добавить Zigbee-устройство')}
+                    </Button>
+                  </div>
+                )}
+                {coordinator.transport === 'PUSHOK_CLOUD' ? <div className="inline-actions"><PushokConnect coordinator={coordinator} onCreated={() => load()} /></div> : null}
+                <details className="connection-settings">
+                  <summary>{translateApp('Настройки подключения')}</summary>
+                  <p className="ym-hide-content">{coordinator.transport === 'PUSHOK_CLOUD' ? coordinator.hub_id : coordinator.base_topic}</p>
+                  <div className="inline-actions">
+                    {coordinator.transport !== 'PUSHOK_CLOUD' ? <Button onClick={() => handleRotate(coordinator)} isLoading={busy === coordinator.id}>{translateApp("Новые данные доступа")}</Button> : null}
+                    <Button variant="danger" onClick={() => handleArchive(coordinator)} disabled={busy === coordinator.id}>{translateApp("Архивировать")}</Button>
+                  </div>
+                </details>
+              </article>
+            );
+          })}
           {coordinators.length === 0 ? <AppPageState kind="empty" title={translateApp("Координаторов пока нет")} /> : null}
         </div>
       </section>
+
+      {pairingCoordinator && (
+        <CoordinatorPairing key={pairingId} coordinator={pairingCoordinator} onClose={() => setPairingId(null)} />
+      )}
 
       <section className="self-service-section">
         <h2>{translateApp("Добавить координатор")}</h2>

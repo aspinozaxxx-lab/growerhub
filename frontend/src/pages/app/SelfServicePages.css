@@ -157,6 +157,10 @@
   overflow-wrap: anywhere;
 }
 
+.coordinator-pairing { display: grid; gap: 12px; overflow-wrap: anywhere; }
+.coordinator-pairing p { margin: 0; }
+.coordinator-pairing .gh-btn { justify-self: start; }
+
 .connection-settings { grid-column: 1 / -1; min-width: 0; color: var(--text-3); font-size: 12px; }
 .connection-settings > summary { width: fit-content; min-height: 44px; align-content: center; color: var(--accent); cursor: pointer; }
 .connection-settings > p { margin: 5px 0 8px; }
