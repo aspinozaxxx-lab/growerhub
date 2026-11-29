@@ -6,6 +6,8 @@ import Button from '../../components/ui/Button';
 import TelegramContactLink from '../../components/TelegramContactLink';
 import DeviceFilters from '../../components/devices/DeviceFilters';
 import WaterMeterPanel from '../../features/manual-watering/WaterMeterPanel';
+import ResourceControls from '../../features/automation/ResourceControls';
+import useResourceControls from '../../features/automation/useResourceControls';
 import { fetchFarmsOverview, setZigbeeProperty } from '../../api/selfService';
 import {
   SLOT_ROLE_LABELS,
@@ -48,6 +50,9 @@ function AppZigbeeDevices({ embedded = false, filters: externalFilters, onOvervi
   const filters = externalFilters || localFilters;
   const mounted = useRef(false);
   const refreshing = useRef(false);
+  const assignedSlots = useMemo(() => (overview?.farms || []).flatMap(farm => [...(farm.slots || []),
+    ...(farm.greenhouses || []).flatMap(zone => zone.slots || [])]), [overview]);
+  const controlManager = useResourceControls(assignedSlots.some(slot => ['LIGHT_SWITCH', 'EXHAUST_SWITCH', 'AC_SWITCH'].includes(slot.role)) ? 'equipment' : null);
 
   const load = useCallback(async () => {
     if (refreshing.current) return;
@@ -190,6 +195,10 @@ function AppZigbeeDevices({ embedded = false, filters: externalFilters, onOvervi
                   <Link to="/app/farm/">{translateApp("Не назначено — открыть конструктор")}</Link>
                 )}
               </div>
+
+              <ResourceControls resources={assignedSlots.filter(slot => slot.zigbee_coordinator_id === device.coordinator_id
+                && slot.zigbee_ieee_address?.toLowerCase() === device.ieee_address?.toLowerCase())}
+                scopeName={device.friendly_name} manager={controlManager} />
 
               {stateControl ? (
                 <div className="farm-device-card__state">

@@ -156,7 +156,7 @@ jobs:
           throw new Error('Shop backend did not become ready; current frontend release is preserved.');
           NODE
 
-      - name: Wait for assistant backend
+      - name: Wait for compatible assistant and automation backend
         shell: bash
         run: |
           set -euo pipefail
@@ -164,7 +164,7 @@ jobs:
           for attempt in $(seq 1 180); do
             if ssh -p "$SSH_PORT" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               "$SSH_USER@$SSH_HOST" \
-              "python3 -c 'import zipfile; z=zipfile.ZipFile(\"/opt/growerhub/current/backend/app.jar\"); assert \"BOOT-INF/classes/ru/growerhub/backend/advisor/engine/AssistantRequests.class\" in z.namelist()' && curl -fsS --max-time 5 http://127.0.0.1:18080/health >/dev/null"; then
+              "python3 -c 'import zipfile; z=zipfile.ZipFile(\"/opt/growerhub/current/backend/app.jar\"); required=[\"BOOT-INF/classes/ru/growerhub/backend/advisor/engine/AssistantRequests.class\",\"BOOT-INF/classes/ru/growerhub/backend/automation/contract/AutomationData\"+chr(36)+\"SlotPreview.class\"]; assert all(n in z.namelist() for n in required)' && curl -fsS --max-time 5 http://127.0.0.1:18080/health >/dev/null"; then
               ready=1
               break
             fi

@@ -444,6 +444,8 @@ public class AutomationFacade {
     public boolean ruleControlConditionAllowed(UUID ruleId, int revision, AuthenticatedUser user, boolean started) { return rules.controlConditionAllowed(ruleId, revision, user, started); }
     @Transactional(readOnly = true)
     public Map<Integer, String> controlInputWarnings(AuthenticatedUser user) { return rules.controlInputWarnings(user); }
+    @Transactional(readOnly = true)
+    public Map<Integer, List<ControlData.Source>> configuredControlSources(AuthenticatedUser user) { return rules.configuredControlSources(user); }
 
     @Transactional(readOnly = true)
     public void previewScenario(AuthenticatedUser user, String scope, Integer scopeId, AutomationData.ScenarioConfigRequest command) {
@@ -800,6 +802,126 @@ public class AutomationFacade {
         if (pumpId != null) {
             syncAutomationPump(pumpId);
         }
+    }
+
+    @Transactional(readOnly = true)
+    public AutomationData.SlotOptions slotOptions(AuthenticatedUser user, String scope, Integer scopeId, String role) {
+        var overview = buildFarmsOverview(user);
+        var area = slotArea(overview, scope, scopeId);
+        if (role == null || !(AutomationData.SCOPE_ROOM.equals(scope) ? FARM_ROLES : GREENHOUSE_ROLES).contains(role))
+            throw new DomainException("bad_request", "Роль недоступна для этой области");
+        var catalog = buildOwnedCatalog(user);
+        var candidates = new ArrayList<AutomationData.SlotCandidate>();
+        for (var device : catalog.nativeDevices) {
+            for (var sensor : device.sensors()) {
+                var slot = new AutomationData.ResourceBindingRequest(role, AutomationData.SOURCE_NATIVE_SENSOR,
+                        sensor.id(), null, null, null, null, null, null, null);
+                addSlotCandidate(candidates, slot, sensor.label() + " · " + device.name(), catalog, overview);
+            }
+            for (var pump : device.pumps()) {
+                var slot = new AutomationData.ResourceBindingRequest(role, AutomationData.SOURCE_NATIVE_PUMP,
+                        null, pump.id(), null, null, null, null, null, null);
+                addSlotCandidate(candidates, slot, pump.label() + " · " + device.name(), catalog, overview);
+            }
+        }
+        for (var device : catalog.zigbeeDevices) {
+            if (AutomationData.ROLE_WATER_PUMP.equals(role)) {
+                for (var capability : device.watering()) if (capability.ready()) {
+                    var control = device.controls().stream().filter(c -> capability.property().equals(c.property())).findFirst().orElse(null);
+                    if (control == null || control.valueOn() == null || control.valueOff() == null) continue;
+                    var slot = new AutomationData.ResourceBindingRequest(role, AutomationData.SOURCE_ZIGBEE_DEVICE,
+                            null, null, device.coordinatorId(), device.ieeeAddress(), capability.property(), capability.property(),
+                            control.valueOn().toString(), control.valueOff().toString());
+                    addSlotCandidate(candidates, slot, device.friendlyName(), catalog, overview);
+                }
+            } else {
+                String property = isSwitchRole(role) ? "state" : defaultProperty(role, null);
+                var control = device.controls().stream().filter(c -> property.equals(c.property())).findFirst().orElse(null);
+                if (isSwitchRole(role) && (control == null || control.valueOn() == null || control.valueOff() == null)) continue;
+                var slot = new AutomationData.ResourceBindingRequest(role, AutomationData.SOURCE_ZIGBEE_DEVICE,
+                        null, null, device.coordinatorId(), device.ieeeAddress(), property,
+                        isSwitchRole(role) ? property : null, isSwitchRole(role) ? control.valueOn().toString() : null,
+                        isSwitchRole(role) ? control.valueOff().toString() : null);
+                addSlotCandidate(candidates, slot, device.friendlyName() + " · " + property, catalog, overview);
+            }
+        }
+        candidates.sort(java.util.Comparator.comparing(AutomationData.SlotCandidate::label, String.CASE_INSENSITIVE_ORDER));
+        return new AutomationData.SlotOptions(scope, scopeId, area.name(), area.farmName(),
+                AutomationData.SCOPE_ROOM.equals(scope) ? FARM_ROLES : GREENHOUSE_ROLES, role, List.copyOf(candidates));
+    }
+
+    private void addSlotCandidate(List<AutomationData.SlotCandidate> candidates, AutomationData.ResourceBindingRequest slot,
+            String label, Catalog catalog, AutomationData.FarmsOverview overview) {
+        try { validateResource(slot.role(), slot, catalog); }
+        catch (DomainException ex) { return; }
+        candidates.add(new AutomationData.SlotCandidate(label, slot, slotPlacements(overview, slot, catalog)));
+    }
+
+    @Transactional(readOnly = true)
+    public AutomationData.SlotPreview previewSlotChange(AuthenticatedUser user, AutomationData.SlotChange change) {
+        if (change == null || change.slot() == null) throw new DomainException("bad_request", "Выберите устройство и роль");
+        var overview = buildFarmsOverview(user);
+        var area = slotArea(overview, change.scopeType(), change.scopeId());
+        var candidate = slotOptions(user, change.scopeType(), change.scopeId(), change.slot().role()).candidates().stream()
+                .filter(c -> c.slot().equals(change.slot())).findFirst()
+                .orElseThrow(() -> new DomainException("bad_request", "Выберите совместимый вариант из актуального каталога оборудования"));
+        var slot = candidate.slot();
+        var moved = candidate.placements().stream().filter(p ->
+                !p.scopeType().equals(change.scopeType()) || !p.scopeId().equals(change.scopeId()) || !p.role().equals(slot.role())).toList();
+        if (!moved.isEmpty() && !Boolean.TRUE.equals(change.reassign()))
+            throw new DomainException("conflict", "Устройство уже назначено: «" + moved.getFirst().scopeName()
+                    + "», " + moved.getFirst().role() + ". Уточните переназначение и подготовьте предложение с reassign=true");
+        var previous = area.slots().stream().filter(r -> r.role().equals(slot.role())).findFirst().orElse(null);
+        String label = candidate.label();
+        var snapshot = List.of(change.scopeType(), change.scopeId(), area.name(), area.farmName(), slot,
+                previous == null ? "empty" : List.of(previous.id(), slotRequest(previous)), moved);
+        String token;
+        try { token = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(writeJson(List.of(change, snapshot, Objects.requireNonNullElse(label, ""))).getBytes(java.nio.charset.StandardCharsets.UTF_8))); }
+        catch (java.security.NoSuchAlgorithmException ex) { throw new IllegalStateException(ex); }
+        return new AutomationData.SlotPreview(change.scopeType(), change.scopeId(), area.name(), area.farmName(), slot.role(),
+                previous == null ? null : previous.label(), label, moved, token);
+    }
+
+    public AutomationData.FarmsOverview applySlotChange(AuthenticatedUser user, AutomationData.SlotChange change, String fingerprint) {
+        lockControlOwner(user.id());
+        var preview = previewSlotChange(user, change);
+        if (!Objects.equals(preview.fingerprint(), fingerprint))
+            throw new DomainException("conflict", "Назначения изменились. Подготовьте новое предложение");
+        var area = slotArea(buildFarmsOverview(user), change.scopeType(), change.scopeId());
+        var movedIds = preview.movedFrom().stream().map(AutomationData.SlotPlacement::bindingId).collect(Collectors.toSet());
+        var slots = new ArrayList<>(area.slots().stream().filter(r -> !r.role().equals(change.slot().role()) && !movedIds.contains(r.id()))
+                .map(this::slotRequest).toList());
+        slots.add(change.slot());
+        var request = new AutomationData.SaveZoneSlotsRequest(slots, Boolean.TRUE.equals(change.reassign()));
+        return AutomationData.SCOPE_ROOM.equals(change.scopeType()) ? replaceUserFarmSlots(user, change.scopeId(), request)
+                : replaceGreenhouseSlots(user, change.scopeId(), request);
+    }
+
+    private record SlotArea(String name, String farmName, List<AutomationData.ResourceBinding> slots) {}
+    private SlotArea slotArea(AutomationData.FarmsOverview overview, String scope, Integer id) {
+        for (var farm : overview.farms()) {
+            if (AutomationData.SCOPE_ROOM.equals(scope) && farm.id().equals(id)) return new SlotArea(farm.name(), farm.name(), farm.slots());
+            for (var zone : farm.greenhouses()) if (AutomationData.SCOPE_BOX.equals(scope) && zone.id().equals(id))
+                return new SlotArea(zone.name(), farm.name(), zone.slots());
+        }
+        throw new DomainException("not_found", "Ферма или теплица не найдена");
+    }
+    private AutomationData.ResourceBindingRequest slotRequest(AutomationData.ResourceBinding r) {
+        return new AutomationData.ResourceBindingRequest(r.role(), r.sourceType(), r.nativeSensorId(), r.nativePumpId(),
+                r.zigbeeCoordinatorId(), r.zigbeeIeeeAddress(), r.zigbeeProperty(), r.commandProperty(), r.onValue(), r.offValue());
+    }
+    private List<AutomationData.SlotPlacement> slotPlacements(AutomationData.FarmsOverview overview,
+            AutomationData.ResourceBindingRequest selected, Catalog catalog) {
+        var result = new ArrayList<AutomationData.SlotPlacement>();
+        String key = physicalResourceKey(selected, catalog);
+        for (var farm : overview.farms()) {
+            for (var r : farm.slots()) if (Objects.equals(key, physicalResourceKey(slotRequest(r), catalog)))
+                result.add(new AutomationData.SlotPlacement(r.id(), "ROOM", farm.id(), farm.name(), farm.name(), r.role()));
+            for (var zone : farm.greenhouses()) for (var r : zone.slots()) if (Objects.equals(key, physicalResourceKey(slotRequest(r), catalog)))
+                result.add(new AutomationData.SlotPlacement(r.id(), "BOX", zone.id(), zone.name(), farm.name(), r.role()));
+        }
+        return List.copyOf(result);
     }
 
     public AutomationData.FarmsOverview replaceUserFarmSlots(
@@ -1850,9 +1972,27 @@ public class AutomationFacade {
                 requireWateringIdle(previousWatering);
             }
         }
-        deleteBindings(scopeType, scopeId);
+        var previous = resourceRepository.findAllByScopeTypeAndScopeId(scopeType, scopeId);
+        var kept = new HashSet<Integer>();
+        for (int i = 0; i < next.size(); i++) {
+            var replacement = next.get(i);
+            var unchanged = previous.stream().filter(old -> sameBinding(old, replacement)).findFirst().orElse(null);
+            if (unchanged != null) { next.set(i, unchanged); kept.add(unchanged.getId()); }
+        }
+        var removed = previous.stream().filter(old -> !kept.contains(old.getId())).toList();
+        removed.forEach(old -> configRepository.deleteAllByScopeTypeAndScopeId("RESOURCE", old.getId()));
+        resourceRepository.deleteAll(removed);
         resourceRepository.flush();
         resourceRepository.saveAll(next);
+    }
+
+    private boolean sameBinding(AutomationResourceBindingEntity a, AutomationResourceBindingEntity b) {
+        return Objects.equals(a.getRole(), b.getRole()) && Objects.equals(a.getSourceType(), b.getSourceType())
+                && Objects.equals(a.getNativeSensorId(), b.getNativeSensorId()) && Objects.equals(a.getNativePumpId(), b.getNativePumpId())
+                && Objects.equals(a.getZigbeeCoordinatorId(), b.getZigbeeCoordinatorId())
+                && Objects.equals(a.getZigbeeIeeeAddress(), b.getZigbeeIeeeAddress())
+                && Objects.equals(a.getZigbeeProperty(), b.getZigbeeProperty()) && Objects.equals(a.getCommandProperty(), b.getCommandProperty())
+                && Objects.equals(a.getOnValue(), b.getOnValue()) && Objects.equals(a.getOffValue(), b.getOffValue());
     }
 
     private void replaceScenarios(
@@ -1925,6 +2065,12 @@ public class AutomationFacade {
     }
 
     private void validateBoxClimateConfig(Map<String, Object> cfg) {
+        if (!Set.of("temperature", "humidity").contains(Objects.toString(cfg.get("exhaust_mode"), "temperature")))
+            throw new DomainException("bad_request", "Выберите источник управления обдувом");
+        if ("humidity".equals(cfg.get("exhaust_mode"))) {
+            double humidity = requiredFiniteNumber(cfg, "exhaust_humidity_above_percent");
+            if (humidity < 0 || humidity > 100) throw new DomainException("bad_request", "Порог влажности должен быть от 0 до 100%");
+        }
         double exhaustOnAbove = requiredFiniteNumber(cfg, "max_c");
         double exhaustOffBelow = requiredFiniteNumber(cfg, "exhaust_off_below_c");
         double requestAbove = requiredFiniteNumber(cfg, "ac_request_above_c");
@@ -2041,6 +2187,13 @@ public class AutomationFacade {
             markState(state, "disabled", "Сценарий выключен", false, now);
             return;
         }
+        Map<String, Object> cfg = configMap(config, AutomationData.SCENARIO_BOX_CLIMATE);
+        if ("humidity".equals(cfg.get("exhaust_mode"))) {
+            evaluateHumidityClimate(box, catalog, config, state, runtime, cfg, now);
+            return;
+        }
+        runtime.remove("exhaust_unavailable_reason");
+        runtime.remove("cooling_unavailable_reason");
         if (!readiness.ready()) {
             updateAcControlRuntime(
                     runtime,
@@ -2070,13 +2223,9 @@ public class AutomationFacade {
             return;
         }
 
-        Map<String, Object> cfg = configMap(config, AutomationData.SCENARIO_BOX_CLIMATE);
         double value = temperature.value();
         double max = number(cfg.get("max_c"), 28.0);
         double exhaustOffBelow = number(cfg.get("exhaust_off_below_c"), 27.0);
-        double acAbove = number(cfg.get("ac_request_above_c"), 29.0);
-        double acClear = number(cfg.get("ac_clear_below_c"), 27.0);
-
         boolean exhaustShouldBeOn = value > max;
         boolean exhaustShouldBeOff = value < exhaustOffBelow;
         if (exhaustShouldBeOn) {
@@ -2093,6 +2242,19 @@ public class AutomationFacade {
                     AutomationData.SCOPE_BOX, box.getId(), "Сохраняется выбранное климатом состояние в зоне гистерезиса", now, null);
         }
 
+        boolean acRequest = evaluateBoxCooling(box, catalog, state, runtime, cfg, value, now);
+        runtime.remove("last_temperature");
+        runtime.remove("last_temperature_at");
+        runtime.remove("last_local_ac_request_at");
+        runtime.remove("last_local_ac_action_at");
+        state.setRuntimeJson(writeJson(runtime));
+        markState(state, "active", null, acRequest, now);
+    }
+
+    private boolean evaluateBoxCooling(AutomationBoxEntity box, Catalog catalog, AutomationScenarioStateEntity state,
+            Map<String, Object> runtime, Map<String, Object> cfg, double value, LocalDateTime now) {
+        double acAbove = number(cfg.get("ac_request_above_c"), 29.0);
+        double acClear = number(cfg.get("ac_clear_below_c"), 27.0);
         boolean acRequest = state.isAcRequestActive();
         if (value > acAbove) {
             acRequest = true;
@@ -2117,12 +2279,59 @@ public class AutomationFacade {
                 runtime,
                 now
         );
-        runtime.remove("last_temperature");
-        runtime.remove("last_temperature_at");
-        runtime.remove("last_local_ac_request_at");
-        runtime.remove("last_local_ac_action_at");
+        return acRequest;
+    }
+
+    private void evaluateHumidityClimate(AutomationBoxEntity box, Catalog catalog, AutomationScenarioConfigEntity config,
+            AutomationScenarioStateEntity state, Map<String, Object> runtime, Map<String, Object> cfg, LocalDateTime now) {
+        var owner = new AuthenticatedUser(box.getRoom().getUserId(), userFacade.isDemoOwner(box.getRoom().getUserId()) ? "demo" : "user");
+        var fan = resource(AutomationData.SCOPE_BOX, box.getId(), AutomationData.ROLE_EXHAUST_SWITCH);
+        var humidityBinding = resource(AutomationData.SCOPE_BOX, box.getId(), AutomationData.ROLE_AIR_HUMIDITY_SENSOR);
+        var temperatureBinding = resource(AutomationData.SCOPE_BOX, box.getId(), AutomationData.ROLE_AIR_TEMPERATURE_SENSOR);
+        var humidity = climateObservation(humidityBinding, catalog, owner, now);
+        var temperature = climateObservation(temperatureBinding, catalog, owner, now);
+        String fanIssue = !resolveResourceStatus(fan, catalog).ready() ? "Нужен переключатель обдува"
+                : humidity == null || humidity.value() < 0 || humidity.value() > 100 ? "Нет актуальной влажности воздуха" : null;
+        String sourceId = AutomationData.SCOPE_BOX + ":" + box.getId() + ":" + AutomationData.SCENARIO_BOX_CLIMATE;
+        if (fanIssue == null && humidity.value() > number(cfg.get("exhaust_humidity_above_percent"), 60.0)) {
+            sendSwitchIfNeeded(fan, true, catalog, AutomationData.SCENARIO_BOX_CLIMATE, AutomationData.SCOPE_BOX, box.getId(),
+                    "Влажность воздуха " + humidity.value() + "% выше порога " + cfg.get("exhaust_humidity_above_percent") + "%", now, null);
+            runtime.put("exhaust_desired_state", "ON");
+        } else {
+            controls.releaseScenario(fan == null ? null : fan.getId(), owner, sourceId,
+                    fanIssue == null ? "Влажность не выше порога, требование обдува снято" : fanIssue);
+            runtime.put("exhaust_desired_state", "RELEASED");
+        }
+        if (fanIssue == null) runtime.remove("exhaust_unavailable_reason"); else runtime.put("exhaust_unavailable_reason", fanIssue);
+        boolean acRequest = state.isAcRequestActive();
+        var localAc = resource(AutomationData.SCOPE_BOX, box.getId(), AutomationData.ROLE_AC_SWITCH);
+        boolean thermalConfigured = temperatureBinding != null || localAc != null || acRequest;
+        if (temperature != null) {
+            acRequest = evaluateBoxCooling(box, catalog, state, runtime, cfg, temperature.value(), now);
+            runtime.remove("cooling_unavailable_reason");
+        } else {
+            if (thermalConfigured) runtime.put("cooling_unavailable_reason", "Нет актуальной температуры теплицы");
+            else runtime.remove("cooling_unavailable_reason");
+            controls.releaseScenario(localAc == null ? null : localAc.getId(), owner, sourceId, "Нет актуальной температуры теплицы");
+            updateAcControlRuntime(runtime, AC_PHASE_UNAVAILABLE, acRequest ? "ON" : "OFF", acRequest ? 1 : 0, null);
+        }
+        runtime.put("exhaust_mode", "humidity");
         state.setRuntimeJson(writeJson(runtime));
-        markState(state, "active", null, acRequest, now);
+        boolean anyInput = fanIssue == null || temperature != null;
+        markState(state, anyInput ? "active" : "stale", anyInput ? null : fanIssue, acRequest, now);
+    }
+
+    private SensorValue climateObservation(AutomationResourceBindingEntity binding, Catalog catalog, AuthenticatedUser owner, LocalDateTime now) {
+        if (binding == null) return null;
+        var status = resolveResourceStatus(binding, catalog);
+        if (!status.ready() || status.connectionWarning()) return null;
+        SensorValue value;
+        if (AutomationData.SOURCE_ZIGBEE_DEVICE.equals(binding.getSourceType())) {
+            var observation = zigbeeFacade.controlObservation(owner, catalog.coordinatorPublicByInternal.get(binding.getZigbeeCoordinatorId()),
+                    binding.getZigbeeIeeeAddress(), binding.getZigbeeProperty());
+            value = observation == null || !observation.online() ? null : new SensorValue(asDouble(observation.value()), observation.observedAt());
+        } else value = readSensorValue(binding, catalog);
+        return value == null || value.value() == null || !Double.isFinite(value.value()) || value.ts() == null || value.ts().isAfter(now) || isStale(value.ts(), now) ? null : value;
     }
 
     private void evaluateRoomClimate(
@@ -2748,6 +2957,17 @@ public class AutomationFacade {
                 resource(AutomationData.SCOPE_BOX, boxId, AutomationData.ROLE_AIR_TEMPERATURE_SENSOR),
                 catalog
         );
+        var config = configFor(AutomationData.SCOPE_BOX, boxId, AutomationData.SCENARIO_BOX_CLIMATE);
+        if (config != null && "humidity".equals(configMap(config, AutomationData.SCENARIO_BOX_CLIMATE).get("exhaust_mode"))) {
+            boolean humidity = resolveResourceStatus(resource(AutomationData.SCOPE_BOX, boxId, AutomationData.ROLE_AIR_HUMIDITY_SENSOR), catalog).ready();
+            boolean exhaust = resolveResourceStatus(resource(AutomationData.SCOPE_BOX, boxId, AutomationData.ROLE_EXHAUST_SWITCH), catalog).ready();
+            var fan = new AutomationData.Readiness(humidity && exhaust, !humidity ? "Нужен датчик влажности воздуха" : !exhaust ? "Нужен переключатель обдува" : null,
+                    List.of(AutomationData.ROLE_AIR_HUMIDITY_SENSOR, AutomationData.ROLE_EXHAUST_SWITCH));
+            var cooling = new AutomationData.Readiness(temperature.ready(), temperature.ready() ? null : "Нужен датчик температуры воздуха", roles);
+            return new AutomationData.Readiness(fan.ready() || cooling.ready(), fan.ready() || cooling.ready() ? null : fan.reason(),
+                    List.of(AutomationData.ROLE_AIR_HUMIDITY_SENSOR, AutomationData.ROLE_AIR_TEMPERATURE_SENSOR),
+                    Map.of(AutomationData.ROLE_EXHAUST_SWITCH, fan, "COOLING_REQUEST", cooling));
+        }
         if (!temperature.ready()) {
             return new AutomationData.Readiness(false, "Нужен датчик температуры воздуха", roles);
         }
@@ -4274,6 +4494,8 @@ public class AutomationFacade {
         Map<String, Object> config = new LinkedHashMap<>();
         switch (scenarioType) {
             case AutomationData.SCENARIO_BOX_CLIMATE -> {
+                config.put("exhaust_mode", "temperature");
+                config.put("exhaust_humidity_above_percent", 60.0);
                 config.put("max_c", 28.0);
                 config.put("exhaust_off_below_c", 27.0);
                 config.put("ac_request_above_c", 29.0);

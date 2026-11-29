@@ -54,8 +54,9 @@ public class ControlService {
     public List<Status> list(AuthenticatedUser user) {
         var snapshot = snapshot(user);
         var warnings = automation.getObject().controlInputWarnings(user);
+        var sources = automation.getObject().configuredControlSources(user);
         return snapshot.resources.values().stream().filter(this::switchChannel)
-                .sorted(Comparator.comparing(ResourceBinding::id)).map(r -> status(r, user, warnings.get(r.id()))).toList();
+                .sorted(Comparator.comparing(ResourceBinding::id)).map(r -> status(r, user, warnings.get(r.id()), sources.getOrDefault(r.id(), List.of()))).toList();
     }
     public Status get(Integer resourceId, AuthenticatedUser user) { return status(resource(resourceId, user), user); }
     public boolean awaitingHardware(AuthenticatedUser user, Set<Integer> resources) {
@@ -132,7 +133,7 @@ public class ControlService {
         var demand = demands.findByUserIdAndSourceKey(user.id(), key).orElse(null);
         if (demand != null && LIVE.contains(demand.status) && same(read(demand.valueJson), value)
                 && Objects.equals(demand.bindingFingerprint, binding(r)) && Objects.equals(demand.sourceFingerprint, fingerprint)) {
-            demand.validUntil = now().plusSeconds(settings.baselineTtlSeconds()); demands.save(demand); return;
+            demand.validUntil = now().plusSeconds(settings.baselineTtlSeconds()); demand.reason = reason; demands.save(demand); return;
         }
         if (demand != null && "error".equals(demand.status) && same(read(demand.valueJson), value)
                 && Objects.equals(demand.bindingFingerprint, binding(r)) && Objects.equals(demand.sourceFingerprint, fingerprint)) {
@@ -157,6 +158,11 @@ public class ControlService {
     public void releaseRule(Integer userId, UUID ruleId, String reason) {
         for (var d : demands.findByUserIdAndStatusIn(userId, LIVE)) if ("rule".equals(d.sourceType)
                 && ruleId.toString().equals(d.sourceId)) release(d, reason);
+    }
+    public void releaseScenario(Integer resourceId, AuthenticatedUser user, String sourceId, String reason) {
+        if (resourceId == null) return;
+        for (var d : demands.currentForOwner(user.id(), LIVE)) if ("scenario".equals(d.sourceType)
+                && sourceId.equals(d.sourceId) && resourceId.equals(d.resourceId)) release(d, reason);
     }
     public Demand demand(UUID id, AuthenticatedUser user) {
         var d = demands.findById(id).filter(v -> user.id().equals(v.userId)).orElseThrow(() -> new DomainException("not_found", "Требование не найдено"));
@@ -395,9 +401,12 @@ public class ControlService {
         return status(r, user, automation.getObject().controlInputWarnings(user).get(r.id()));
     }
     private Status status(ResourceBinding r, AuthenticatedUser user, String warning) {
+        return status(r, user, warning, automation.getObject().configuredControlSources(user).getOrDefault(r.id(), List.of()));
+    }
+    private Status status(ResourceBinding r, AuthenticatedUser user, String warning, List<Source> sources) {
         var all = demands.currentForTarget(user.id(), target(r), LIVE).stream().filter(d ->
                 (d.expiresAt == null || d.expiresAt.isAfter(now())) && (d.validUntil == null || d.validUntil.isAfter(now()))
-                        && (!"error".equals(d.status) || Objects.equals(d.bindingFingerprint, binding(r)) && sourceValid(d)))
+                        && Objects.equals(d.bindingFingerprint, binding(r)) && sourceValid(d))
                 .sorted(ORDER).toList();
         var channel = channels.findByUserIdAndTargetKey(user.id(), target(r)).orElse(null);
         var winner = all.isEmpty() ? channel != null && "error".equals(channel.status) && channel.winnerId != null
@@ -413,7 +422,11 @@ public class ControlService {
                 winner == null ? null : winner.expiresAt, winner == null ? 0 : remaining(winner),
                 winner == null ? error == null ? "idle" : "error" : "error".equals(winner.status) ? "error" : confirmed ? "active" : "pending",
                 observation == null ? null : observation.value(), observation == null ? null : observation.observedAt(), confirmed, error,
-                (all.isEmpty() && winner != null ? List.of(winner) : all).stream().map(d -> view(d, winner)).toList(), policy(r), warning);
+                (all.isEmpty() && winner != null ? List.of(winner) : all).stream().map(d -> view(d, winner)).toList(), policy(r), warning, sources,
+                winner == null ? "Нет актуальных требований" : all.size() < 2 ? "Единственное актуальное требование"
+                        : all.stream().filter(d -> d.priority == winner.priority).count() > 1
+                        ? "Приоритет равен: выбран более ранний источник; при совпадении времени — устойчивый ключ"
+                        : "Наибольший приоритет среди актуальных требований");
     }
     private Demand view(ControlDemandEntity d, ControlDemandEntity winner) {
         String status = winner != null && !winner.id.equals(d.id) && !"error".equals(d.status) ? "blocked" : d.status;

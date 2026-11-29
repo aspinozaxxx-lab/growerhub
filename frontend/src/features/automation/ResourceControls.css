@@ -29,4 +29,9 @@
 .resource-control-editor label { min-width: 0; display: grid; gap: 5px; font-size: 12px; }
 .resource-control-editor select, .resource-control-editor input { min-width: 0; width: 100%; min-height: 42px; padding: 8px 10px; border: 1px solid var(--border-2); border-radius: 8px; color: var(--text-1); background: var(--surface-1); font: inherit; }
 .resource-control-policy label { grid-column: 1 / -1; }
+.resource-control-sources { margin: 12px 0; padding: 9px; background: var(--surface-2); border-radius: 8px; }
+.resource-control-sources h3 { margin: 0 0 5px; font-size: 12px; }
+.resource-control-sources ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 9px; }
+.resource-control-sources li { display: grid; gap: 3px; font-size: 12px; overflow-wrap: anywhere; }
+.resource-control-sources small { color: var(--text-2); line-height: 1.4; }
 @media (max-width: 680px) { .resource-controls > header, .resource-control-row { padding: 11px 12px; } }

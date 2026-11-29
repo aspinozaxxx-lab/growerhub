@@ -208,3 +208,23 @@ test('photos stay editable in the composer until explicit sending', async () => 
   fireEvent.click(screen.getByRole('button', { name: 'Удалить фото' }));
   expect(screen.queryByText('my-rose.jpg')).not.toBeInTheDocument();
 });
+
+test('a role assignment shows its exact area and reassignment before confirming only the reviewed revision', async () => {
+  const proposal = { id: 'slot-1', kind: 'slot', title: 'Назначить устройство', status: 'pending', revision: 'slot-revision', payload: { scopeType: 'BOX', scopeId: 7,
+    preview: { scopeType: 'BOX', scopeId: 7, scopeName: 'Томаты', farmName: 'Моя ферма', role: 'EXHAUST_SWITCH', beforeLabel: 'Старый вентилятор', afterLabel: 'Новый вентилятор', movedFrom: [
+      { bindingId: 8, scopeType: 'BOX', scopeName: 'Рассада', farmName: 'Моя ферма', role: 'EXHAUST_SWITCH' },
+    ] } } };
+  history = [{ id: 'slot-message', text: 'Назначь обдув', status: 'completed', attachments: [], proposals: [proposal] }];
+  const normal = assistantRequest.getMockImplementation(); let complete;
+  assistantRequest.mockImplementation((path, ...rest) => path === '/proposals/slot-1/confirm' ? new Promise(resolve => { complete = resolve; }) : normal(path, ...rest));
+  mount();
+  expect(await screen.findByText('Моя ферма / Томаты')).toBeInTheDocument();
+  expect(screen.getByText('Старый вентилятор → Новый вентилятор')).toBeInTheDocument();
+  expect(screen.getByText('Переназначение из:')).toBeInTheDocument();
+  expect(screen.getByText(/Моя ферма \/ Рассада/)).toBeInTheDocument();
+  expect(assistantRequest.mock.calls.some(([, method]) => method === 'POST')).toBe(false);
+  const confirm = screen.getByRole('button', { name: 'Подтвердить', exact: true }); fireEvent.click(confirm); fireEvent.click(confirm);
+  expect(assistantRequest.mock.calls.filter(([path]) => path === '/proposals/slot-1/confirm')).toEqual([['/proposals/slot-1/confirm', 'POST', { revision: 'slot-revision' }]]);
+  history = [{ ...history[0], proposals: [{ ...proposal, status: 'applied', result: { saved: true } }] }]; complete({});
+  expect(await screen.findByRole('link', { name: 'Открыть конструктор' })).toHaveAttribute('href', '/app/farm/');
+});

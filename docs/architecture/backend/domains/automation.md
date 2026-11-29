@@ -24,6 +24,8 @@
 - `replaceGreenhousePlants(AuthenticatedUser user, Integer greenhouseId, SavePlantsRequest request)`
 - `updateGreenhousePlantWateringRate(AuthenticatedUser user, Integer greenhouseId, Integer plantId, UpdateWateringRateRequest request)`
 - `replaceGreenhouseScenarios(AuthenticatedUser user, Integer greenhouseId, SaveScenariosRequest request)`
+- `slotOptions`, `previewSlotChange`, `applySlotChange` — канонические кандидаты и подтверждаемое изменение одной собственной роли.
+- `configuredControlSources` — настроенные источники канала, включая выключенные и не требующие состояния сейчас.
 - `getResourceStatistics(AuthenticatedUser user, Integer resourceId, Integer hours)`
 - `getResourceSensorHistory(user, resourceId, hours)` — история собственного native/Zigbee-датчика с периодом и единицами.
 - `getPlantZones(AuthenticatedUser user, List<Integer> plantIds)`
@@ -63,6 +65,9 @@
 ## Публичные контракты
 
 - `AutomationData`, `RuleData`, `ControlData`
+- `SlotChange` принимает только точный вариант из `slotOptions`, включая роль, свойства и значения управления из metadata. Preview и применение под блокировкой проверяют один построитель. Отпечаток включает область, прежнюю целевую роль, выбранное устройство и перемещаемые назначения; посторонние изменения не отменяют карточку. Неизменённые слоты сохраняют ID и RESOURCE-политики, в том числе в общем пути Конструктора.
+- `ControlData.Status.sources` описывает настроенные правила и готовые сценарии отдельно от текущих `demands`. `selectionReason` объясняет выбор; список источников не является командой или подтверждением устройства.
+- `BOX_CLIMATE.exhaust_mode`: `temperature` по умолчанию сохраняет прежний обдув с гистерезисом; `humidity` требует свежую влажность строго выше `exhaust_humidity_above_percent` (0–100) и иначе снимает только свой запрос. Температурный запрос AC с прежним гистерезисом вычисляется независимо, даже без кондиционера или вентилятора; необработанный запрос остаётся у фермы. `Readiness.outputs` и runtime-предупреждения раздельны для EXHAUST_SWITCH и COOLING_REQUEST. Отсутствие T не блокирует обдув по свежему RH; потеря настроенного температурного контура сохраняет прежний необработанный AC-запрос и предупреждает только соответствующие выходы.
 - `WateringPlanData`: время, доза, ключ, причины, использованные показания и отклик; ADR-010.
 - `WeatherForecastData`, `WeatherForecastGateway`: исходные интервалы прогноза, модель, источник и устойчивое ожидание.
 - `PUT /api/automation/scenarios/enabled` принимает обязательный boolean

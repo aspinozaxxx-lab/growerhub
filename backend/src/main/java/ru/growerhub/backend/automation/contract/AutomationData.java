@@ -275,8 +275,10 @@ public final class AutomationData {
     public record Readiness(
             @JsonProperty("ready") boolean ready,
             @JsonProperty("reason") String reason,
-            @JsonProperty("required_roles") List<String> requiredRoles
+            @JsonProperty("required_roles") List<String> requiredRoles,
+            @JsonProperty("outputs") Map<String, Readiness> outputs
     ) {
+        public Readiness(boolean ready, String reason, List<String> requiredRoles) { this(ready, reason, requiredRoles, Map.of()); }
     }
 
     public record ActionLog(
@@ -380,6 +382,15 @@ public final class AutomationData {
             @JsonProperty("reassign") Boolean reassign
     ) {
     }
+
+    public record SlotChange(String scopeType, Integer scopeId, ResourceBindingRequest slot, Boolean reassign) {}
+    public record SlotPlacement(Integer bindingId, String scopeType, Integer scopeId, String scopeName,
+            String farmName, String role) {}
+    public record SlotCandidate(String label, ResourceBindingRequest slot, List<SlotPlacement> placements) {}
+    public record SlotOptions(String scopeType, Integer scopeId, String scopeName, String farmName,
+            List<String> roles, String role, List<SlotCandidate> candidates) {}
+    public record SlotPreview(String scopeType, Integer scopeId, String scopeName, String farmName,
+            String role, String beforeLabel, String afterLabel, List<SlotPlacement> movedFrom, String fingerprint) {}
 
     public record SaveBoxRequest(
             @JsonProperty("name") String name,

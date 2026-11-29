@@ -41,6 +41,8 @@ export const SCENARIO_LABELS = {
 
 const SCENARIO_DEFAULTS = {
   BOX_CLIMATE: {
+    exhaust_mode: 'temperature',
+    exhaust_humidity_above_percent: 60,
     max_c: 28,
     exhaust_off_below_c: 27,
     ac_request_above_c: 29,

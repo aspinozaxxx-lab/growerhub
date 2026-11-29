@@ -202,6 +202,17 @@ public class AssistantChannels {
             if (p.path("zoneChanged").asBoolean()) lines.add("Теплица: " + ("update".equals(p.path("operation").asText()) ? place(p.path("previousZoneName").asText()) + " → " : "") + place(p.path("zoneName").asText()));
             return String.join("\n", lines);
         }
+        if ("slot".equals(proposal.kind())) {
+            var view = p.path("preview");
+            var roles = Map.of("AC_SWITCH", "Кондиционер", "AIR_TEMPERATURE_SENSOR", "Температура воздуха", "AIR_HUMIDITY_SENSOR", "Влажность воздуха", "SOIL_MOISTURE_SENSOR", "Влажность почвы", "LEAK_SENSOR", "Протечка", "EXHAUST_SWITCH", "Обдув", "LIGHT_SWITCH", "Свет", "WATER_PUMP", "Полив");
+            var lines = new ArrayList<String>();
+            lines.add(("ROOM".equals(view.path("scopeType").asText()) ? "Ферма: " : "Теплица: " + view.path("farmName").asText() + " / ") + view.path("scopeName").asText());
+            lines.add("Роль: " + roles.getOrDefault(view.path("role").asText(), view.path("role").asText()));
+            lines.add(view.path("beforeLabel").asText("Не назначено") + " → " + view.path("afterLabel").asText());
+            for (var from : view.path("movedFrom")) lines.add("Переназначение из: " + from.path("farmName").asText() + " / " + from.path("scopeName").asText() + ", " + roles.getOrDefault(from.path("role").asText(), from.path("role").asText()));
+            lines.add("Остальные назначения сохранятся. Сценарии области смогут использовать выбранное устройство.");
+            return String.join("\n", lines);
+        }
         if ("reminder".equals(proposal.kind())) return p.path("title").asText() + ", " + p.path("dueAt").asText() + " UTC";
         if ("rule".equals(proposal.kind())) {
             var d = p.path("definition"); var trigger = d.path("trigger");
