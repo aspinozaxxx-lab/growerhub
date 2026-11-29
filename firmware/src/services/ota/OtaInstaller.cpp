@@ -17,6 +17,8 @@
 #if defined(ARDUINO)
 #include <Arduino.h>
 #include <HTTPClient.h>
+#include <memory>
+#include <new>
 #include <Update.h>
 #include <WiFiClientSecure.h>
 #include <mbedtls/sha256.h>
@@ -136,7 +138,9 @@ OtaInstallResult PlatformOtaInstaller::Install(const char* url, const char* sha2
   }
 
   const int content_length = http.getSize();
-  if (content_length <= 0 || !Update.begin(static_cast<size_t>(content_length), U_FLASH)) {
+  constexpr size_t chunk_capacity = 2048;
+  std::unique_ptr<uint8_t[]> buffer(new (std::nothrow) uint8_t[chunk_capacity]);
+  if (content_length <= 0 || !buffer || !Update.begin(static_cast<size_t>(content_length), U_FLASH)) {
     http.end();
     return OtaInstallResult::kBeginFailed;
   }
@@ -151,7 +155,6 @@ OtaInstallResult PlatformOtaInstaller::Install(const char* url, const char* sha2
   }
 
   WiFiClient* stream = http.getStreamPtr();
-  uint8_t buffer[2048];
   int remaining = content_length;
   uint32_t last_data_ms = millis();
   OtaInstallResult result = OtaInstallResult::kOk;
@@ -168,23 +171,23 @@ OtaInstallResult PlatformOtaInstaller::Install(const char* url, const char* sha2
     }
 
     size_t chunk = available;
-    if (chunk > sizeof(buffer)) {
-      chunk = sizeof(buffer);
+    if (chunk > chunk_capacity) {
+      chunk = chunk_capacity;
     }
     if (chunk > static_cast<size_t>(remaining)) {
       chunk = static_cast<size_t>(remaining);
     }
-    const size_t read = stream->readBytes(buffer, chunk);
+    const size_t read = stream->readBytes(buffer.get(), chunk);
     if (read == 0) {
       result = OtaInstallResult::kDownloadFailed;
       break;
     }
     last_data_ms = millis();
-    if (mbedtls_sha256_update_ret(&digest_context, buffer, read) != 0) {
+    if (mbedtls_sha256_update_ret(&digest_context, buffer.get(), read) != 0) {
       result = OtaInstallResult::kDownloadFailed;
       break;
     }
-    if (Update.write(buffer, read) != read) {
+    if (Update.write(buffer.get(), read) != read) {
       result = OtaInstallResult::kWriteFailed;
       break;
     }

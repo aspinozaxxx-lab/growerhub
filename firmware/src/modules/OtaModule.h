@@ -10,6 +10,7 @@
 #include "core/Module.h"
 #include "services/ota/OtaInstaller.h"
 #include "services/ota/OtaRollback.h"
+#include "util/MqttCodec.h"
 
 namespace Services {
 class MqttService;
@@ -64,14 +65,14 @@ class OtaModule : public Core::Module {
  private:
   enum class PendingResult {
     kNone = 0,
+    kQueued,
     kFailure,
     kRestart
   };
 
   bool SendAck(const char* correlation_id, const char* result, const char* status,
                const char* version, const char* reason);
-  void StorePendingResult(PendingResult result, const char* correlation_id,
-                          const char* version, const char* reason, uint32_t now_ms);
+  void InstallQueued(uint32_t now_ms);
   void ClearPendingResult();
   void RestartUpdatedFirmware();
 
@@ -85,8 +86,10 @@ class OtaModule : public Core::Module {
   bool boot_checked_ = false;
   PendingResult pending_result_ = PendingResult::kNone;
   uint32_t pending_since_ms_ = 0;
-  char pending_correlation_id_[65]{};
-  char pending_version_[96]{};
+  char pending_correlation_id_[Util::kCorrelationIdMax]{};
+  char pending_version_[Util::kFirmwareVersionMax]{};
+  char pending_url_[Util::kOtaUrlMax]{};
+  char pending_sha_[Util::kSha256HexMax]{};
   char pending_reason_[96]{};
 
 #if defined(ARDUINO)

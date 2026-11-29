@@ -166,8 +166,16 @@ void test_ota_install_success_ack_and_reboot() {
   fixture.ota.SetInstaller(&installer);
   fixture.ota.SetRebooter(&rebooter);
 
-  TEST_ASSERT_TRUE(fixture.ota.StartUpdate(kOtaUrl, "grovika-1", kOtaSha, "ota-ok"));
+  char command_url[Util::kOtaUrlMax]{};
+  std::strcpy(command_url, kOtaUrl);
+  TEST_ASSERT_TRUE(fixture.ota.StartUpdate(command_url, "grovika-1", kOtaSha, "ota-ok"));
+  command_url[0] = '\0';
+  TEST_ASSERT_EQUAL_INT(0, installer.calls);
+  TEST_ASSERT_TRUE(fixture.mqtt.IsConnected());
+  fixture.ota.OnTick(fixture.context, 0);
   TEST_ASSERT_EQUAL_INT(1, installer.calls);
+  TEST_ASSERT_EQUAL_STRING(kOtaUrl, installer.last_url);
+  TEST_ASSERT_EQUAL_STRING(kOtaSha, installer.last_sha);
   TEST_ASSERT_FALSE(fixture.mqtt.IsConnected());
   TEST_ASSERT_EQUAL_INT(0, rebooter.calls);
   TEST_ASSERT_EQUAL_INT(1, g_ota_capture.count);
@@ -190,6 +198,7 @@ void test_ota_install_success_reboots_after_ack_timeout() {
   fixture.ota.SetRebooter(&rebooter);
 
   TEST_ASSERT_TRUE(fixture.ota.StartUpdate(kOtaUrl, "grovika-1", kOtaSha, "ota-timeout"));
+  fixture.ota.OnTick(fixture.context, 0);
   TEST_ASSERT_FALSE(fixture.mqtt.IsConnected());
   fixture.ota.OnTick(fixture.context, 14999);
   TEST_ASSERT_EQUAL_INT(0, rebooter.calls);
@@ -209,7 +218,8 @@ void test_ota_install_error_ack() {
   fixture.ota.SetInstaller(&installer);
   fixture.ota.SetRebooter(&rebooter);
 
-  TEST_ASSERT_FALSE(fixture.ota.StartUpdate(kOtaUrl, "grovika-1", kOtaSha, "ota-error"));
+  TEST_ASSERT_TRUE(fixture.ota.StartUpdate(kOtaUrl, "grovika-1", kOtaSha, "ota-error"));
+  fixture.ota.OnTick(fixture.context, 0);
   TEST_ASSERT_FALSE(fixture.mqtt.IsConnected());
   TEST_ASSERT_EQUAL_INT(0, rebooter.calls);
   TEST_ASSERT_EQUAL_INT(1, g_ota_capture.count);
