@@ -1,4 +1,8 @@
 {
+  "Автономная ферма не принимает команды с сайта. Чтобы возобновить обмен, откройте домашний кабинет. Если сервер потерян, выберите возврат в облако и подтвердите подключение оборудования.": "An autonomous farm receives no commands from the website. Open the home dashboard to reconnect. If the server has been lost, select cloud recovery and confirm that the equipment is connected.",
+  "Эти Grovika работают только с домашним сервером. Для резервной связи добавьте плату в тот же аккаунт на сайте. После возврата в режим повышения надёжности сервер сверит привязку автоматически.": "These Grovika boards use the home server only. For a backup connection, add the board to the same account on the website. When reliability mode resumes, the server checks the pairing automatically.",
+  "Вход на домашний сервер": "Sign in to your home server",
+  "Введите логин и пароль владельца локального GrowerHub.": "Enter the login and password for your local GrowerHub owner account.",
   "Код подключения фермы с сайта GrowerHub": "Farm pairing code from the GrowerHub website",
   "Переносим настройки фермы…": "Importing farm settings…",
   "Ферма подключена для наблюдения": "Farm connected for observation",

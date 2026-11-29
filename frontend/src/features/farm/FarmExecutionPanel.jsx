@@ -59,6 +59,8 @@ export default function FarmExecutionPanel({ farmId }) {
     {state && <>
       {state.observation && <p>{t('Установка получает показания. Команды оборудованию пока отправляет облако.')}</p>}
       {state.local && state.linked && state.authority==='unassigned' && <FarmTransferPanel farmId={farmId}/>}
+      {!state.local && state.mode==='autonomous' && <p>{t('Автономная ферма не принимает команды с сайта. Чтобы возобновить обмен, откройте домашний кабинет. Если сервер потерян, выберите возврат в облако и подтвердите подключение оборудования.')}</p>}
+      {state.localOnlyBoards?.length > 0 && <p>{t('Эти Grovika работают только с домашним сервером. Для резервной связи добавьте плату в тот же аккаунт на сайте. После возврата в режим повышения надёжности сервер сверит привязку автоматически.')} {state.localOnlyBoards.join(', ')}</p>}
       {state.lastContact && <p>{t('Последняя подтверждённая связь')} · {new Date(state.lastContact).toLocaleString()}</p>}
       {!state.local && state.authority==='fenced' && <div><p>{t('Домашний сервер переносит сценарии и подключает устройства.')}</p>
         <Button type="button" disabled={busy} onClick={()=>act(()=>farmExecutionRequest(farmId,'/abort','POST'))}>{t('Отменить передачу управления')}</Button></div>}

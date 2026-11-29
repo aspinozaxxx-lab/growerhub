@@ -58,14 +58,8 @@ public class LocalFarmWorker {
         if (policy!=null) {
             boolean confirmed=true;
             for (String key : policy.devices()) {
-                var state=devices.getShadowState(key);
-                var fw=devices.getFirmwareStatus(key);
-                if (fw==null || !fw.online() || state==null || !"local".equals(state.brokerRoute())) { confirmed=false; continue; }
-                if (policy.mode().equals(state.brokerMode()) && Long.valueOf(policy.revision()).equals(state.brokerPolicyRevision())) continue;
-                confirmed=false;
-                var publisher=mqtt.getIfAvailable();
-                if (publisher!=null) publisher.publishCmd(key,Map.of("type","broker.policy","mode",policy.mode(),
-                        "revision",policy.revision(),"correlation_id",policy.id().toString().replace("-","")));
+                if (!boardPolicyConfirmed(key, policy.mode(), policy.revision(), policy.id().toString().replace("-", "")))
+                    confirmed = false;
             }
             if (confirmed) farms.confirmFarmPolicy(node.farmId(),policy);
             return;
@@ -77,7 +71,14 @@ public class LocalFarmWorker {
             farms.receiveFarmReceipt(node,grant);
             return;
         }
-        var receipt=post(node,"report",new Report(node.generation(),node.mode(),node.revision(),node.applied()));
+        var commissioned = farms.localCommissionedBoards(node);
+        var batch = commissioned;
+        if (commissioned.size() > 64) {
+            int groups = (commissioned.size()+63)/64;
+            int first = Math.floorMod(clock.instant().getEpochSecond()/30, groups)*64;
+            batch = commissioned.subList(first, Math.min(first+64, commissioned.size()));
+        }
+        var receipt=post(node,"report",new Report(node.generation(),node.mode(),node.revision(),node.applied(),batch));
         farms.receiveFarmReceipt(node,receipt);
         if (!"local".equals(node.authority()) || "autonomous".equals(node.mode())) return;
         for (var planned : receipt.pending()) {
@@ -86,10 +87,29 @@ public class LocalFarmWorker {
             if (claimed.pending().stream().anyMatch(c -> c.id().equals(planned.id()))) farms.acceptFarmChange(node,planned);
             return;
         }
+        if (receipt.generation().equals(node.generation()) && receipt.revision()==node.revision() &&
+                "local".equals(receipt.authority()) && "reliability".equals(receipt.mode()) && receipt.registeredBoards()!=null) {
+            for (String device : batch) {
+                if (receipt.registeredBoards().contains(device) &&
+                        boardPolicyConfirmed(device, "reliability", node.revision(), node.generation().toString().replace("-", "")))
+                    farms.confirmCloudBoard(node, device);
+            }
+        }
         var settings=farms.localFarmSettings(node);
         var confirmed=post(node,"settings",settings,SettingsReceipt.class,1048576);
         farms.receiveFarmSettings(node,settings,confirmed);
     }
+    private boolean boardPolicyConfirmed(String device, String mode, long revision, String correlation) {
+        var state = devices.getShadowState(device);
+        var firmware = devices.getFirmwareStatus(device);
+        if (firmware == null || !firmware.online() || state == null || !"local".equals(state.brokerRoute())) return false;
+        if (mode.equals(state.brokerMode()) && Long.valueOf(revision).equals(state.brokerPolicyRevision())) return true;
+        var publisher = mqtt.getIfAvailable();
+        if (publisher != null) publisher.publishCmd(device, Map.of("type","broker.policy","mode",mode,
+                "revision",revision,"correlation_id",correlation));
+        return false;
+    }
+
     private Receipt post(NodeWork node,String operation,Object body) throws Exception {
         return post(node,operation,body,Receipt.class,32768);
     }

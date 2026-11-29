@@ -202,7 +202,7 @@ def transfer(job):
         state=ROOT/"broker/authority/owner.json"
         app.atomic(state,json.dumps(dict(owner="local",generation=generation)).encode(),0o644)
     services=["backend"]+(["relay"] if source else [])
-    app.compose("up","-d","--no-deps","--force-recreate","--pull","never",*services,timeout=100)
+    app.compose("--profile","mqtt","--profile","zigbee","up","-d","--no-deps","--force-recreate","--pull","never",*services,timeout=100)
     deadline=time.monotonic()+95
     while app.sql(app.db_name(),f"SELECT authority FROM farm_execution WHERE farm_id={farm} AND generation='{generation}';")!="local":
         if time.monotonic()>deadline: raise ValueError("Ожидается подтверждение передачи на сайте. Проверьте связь и повторите")

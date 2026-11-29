@@ -48,13 +48,31 @@ def certificates(directory, address):
     if not root_key.is_file() or not ca.is_file():
         raise ValueError("Для этого сервера требуется восстановить сертификат локального центра из резервной копии")
     leaf, key = tls / "server.crt", tls / "server.key"
-    if not leaf.exists():
+    names = ""
+    if leaf.exists():
+        run("openssl", "verify", "-CAfile", str(ca), str(leaf))
+        if not key.is_file():
+            raise ValueError("Восстановите ключ сертификата локального брокера")
+        names = subprocess.check_output(["openssl", "x509", "-in", str(leaf), "-noout", "-ext", "subjectAltName"],
+                                        text=True, timeout=8)
+    if f"DNS:{address}" not in {value.strip() for value in names.partition("\n")[2].split(",")}:
         with tempfile.TemporaryDirectory(dir=directory) as tmp:
-            csr, ext = Path(tmp)/"server.csr", Path(tmp)/"extensions"
-            ext.write_text("basicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:broker,IP:"+str(address)+"\n")
-            run("openssl","req","-new","-newkey","rsa:2048","-nodes","-subj","/CN=broker","-keyout",str(key),"-out",str(csr))
+            folder = Path(tmp)
+            csr, ext, signed = folder/"server.csr", folder/"extensions", folder/"server.crt"
+            ext.write_text("basicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n"
+                           f"subjectAltName=DNS:broker,IP:{address},DNS:{address}\n")
+            signing_key = key if key.is_file() else folder/"server.key"
+            if signing_key != key:
+                run("openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(signing_key))
+            run("openssl","req","-new","-subj","/CN=broker","-key",str(signing_key),"-out",str(csr))
             run("openssl","x509","-req","-in",str(csr),"-CA",str(ca),"-CAkey",str(root_key),"-CAcreateserial",
-                "-days","825","-sha256","-extfile",str(ext),"-out",str(leaf))
+                "-days","825","-sha256","-extfile",str(ext),"-out",str(signed))
+            run("openssl","verify","-CAfile",str(ca),"-verify_ip",str(address),str(signed))
+            run("openssl","verify","-CAfile",str(ca),"-verify_hostname",str(address),str(signed))
+            if signing_key != key:
+                os.replace(signing_key, key)
+            os.chmod(signed,0o644)
+            os.replace(signed, leaf)
     run("openssl","verify","-CAfile",str(ca),"-verify_ip",str(address),str(leaf))
     os.chmod(root_key,0o600)
     for public in (ca,leaf): os.chmod(public,0o644)

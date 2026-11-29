@@ -317,6 +317,12 @@ public class AutomationFacade {
             if (!"ZIGBEE2MQTT".equalsIgnoreCase(source.transport())) throw new DomainException("conflict","Этому координатору требуется облачное подключение");
             routes.add(source.baseTopic());
         }
+        routes.addAll(nativeRoutes(farm, catalog));
+        return routes;
+    }
+    private Set<String> nativeRoutes(AutomationData.UserFarm farm, AutomationData.ResourceCatalog catalog) {
+        var slots = java.util.stream.Stream.concat(farm.slots().stream(), farm.greenhouses().stream().flatMap(g -> g.slots().stream())).toList();
+        var routes = new HashSet<String>();
         var sensors = slots.stream().map(AutomationData.ResourceBinding::nativeSensorId).filter(Objects::nonNull).collect(Collectors.toSet());
         var pumps = slots.stream().map(AutomationData.ResourceBinding::nativePumpId).filter(Objects::nonNull).collect(Collectors.toSet());
         for (var device : catalog.nativeDevices())
@@ -326,7 +332,29 @@ public class AutomationFacade {
     }
     @Transactional
     public FarmExecutionData.Receipt receiveFarmReport(int id, String token, FarmExecutionData.Report report) {
-        return execution.exchange(id, token, report);
+        var proposed = report == null ? null : report.commissionedBoards();
+        if (proposed != null && !proposed.isEmpty()) {
+            execution.verifyCommissioningOrigin(id, token, report.generation());
+            lockControlOwner(requireRoom(id).getUserId());
+        }
+        var receipt = execution.exchange(id, token, report);
+        if (!"local".equals(receipt.authority()) || !"reliability".equals(receipt.mode()) ||
+                !"reliability".equals(report.mode()) || receipt.revision() != report.revision() ||
+                proposed == null || proposed.isEmpty()) return receipt;
+        if (proposed.size() > 64 || proposed.stream().anyMatch(d -> d == null || !d.matches("GROVIKA_[A-F0-9]{6}")))
+            throw new DomainException("conflict", "Проверьте список плат фермы");
+        var owner = new AuthenticatedUser(requireRoom(id).getUserId(), "user");
+        var overview = getFarmsOverview(owner);
+        var allowed = overview.resourceCatalog().nativeDevices().stream().map(AutomationData.NativeDevice::deviceId)
+                .filter(proposed::contains).collect(Collectors.toSet());
+        for (var other : overview.farms()) {
+            if (other.id() != id)
+                allowed.removeAll(nativeRoutes(other, overview.resourceCatalog()).stream()
+                        .map(t -> t.substring("gh/dev/".length())).toList());
+        }
+        var registered = execution.registerCloudBoards(id, allowed);
+        return new FarmExecutionData.Receipt(receipt.generation(), receipt.authority(), receipt.mode(),
+                receipt.revision(), receipt.receivedAt(), receipt.pending(), registered);
     }
     @Transactional
     public FarmExecutionData.Status importFarmPairing(int id, AuthenticatedUser user, FarmExecutionData.Pairing pairing) {
@@ -426,6 +454,14 @@ public class AutomationFacade {
     public boolean takeAutonomyReceipt(FarmExecutionData.NodeWork node) { return execution.takeAutonomyReceipt(node); }
     @Transactional
     public FarmExecutionData.Policy localFarmPolicy(int farmId) { return execution.localPolicy(farmId); }
+    @Transactional(readOnly = true)
+    public List<String> localCommissionedBoards(FarmExecutionData.NodeWork node) {
+        return "local".equals(node.authority()) && "reliability".equals(node.mode())
+                ? execution.localOnlyBoards(node.farmId()) : List.of();
+    }
+    public void confirmCloudBoard(FarmExecutionData.NodeWork node, String device) {
+        execution.confirmRegisteredBoard(node, device);
+    }
     @Transactional
     public void confirmFarmPolicy(int farmId,FarmExecutionData.Policy policy) { execution.confirmed(farmId,policy); }
     @Transactional
@@ -435,7 +471,7 @@ public class AutomationFacade {
         var farm=overview.farms().stream().filter(f->f.id()==id).findFirst().orElseThrow();
         var routes=executionRoutes(user,farm,overview.resourceCatalog());
         for (var device : overview.resourceCatalog().nativeDevices()) {
-            if (!routes.contains("gh/dev/"+device.deviceId())) continue;
+            if (!routes.contains("gh/dev/"+device.deviceId()) && !execution.targetBelongs(id,"gh/dev/"+device.deviceId())) continue;
             var s=deviceFacade.getShadowState(device.deviceId());
             if (s==null || !"cloud".equals(s.brokerMode()) || !"cloud".equals(s.brokerRoute()) || s.pump()==null ||
                     !"off".equalsIgnoreCase(s.pump().status()) || !Boolean.TRUE.equals(device.isOnline()) ||
@@ -1076,7 +1112,12 @@ public class AutomationFacade {
         var overview=buildFarmsOverview(user);
         if (execution.localEnabled()) {
             var farm=overview.farms().stream().filter(f->f.id()==farmId).findFirst().orElseThrow();
-            execution.updateLocalRoutes(farmId,executionRoutes(user,farm,overview.resourceCatalog()));
+            execution.updateLocalRoutes(farmId, executionRoutes(user, farm, overview.resourceCatalog()), device -> {
+                var status = deviceFacade.getFirmwareStatus(device);
+                var state = deviceFacade.getShadowState(device);
+                return status != null && status.online() && state != null && "local".equals(state.brokerRoute()) &&
+                        "autonomous".equals(state.brokerMode()) && state.pump() != null && "off".equalsIgnoreCase(state.pump().status());
+            });
         }
         return overview;
     }

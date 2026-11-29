@@ -10,6 +10,7 @@ import { DEMO_PUBLIC_ENABLED } from '../../domain/siteConfig';
 import { trackProductGoal, trackProductGoalOnce } from '../../utils/analytics';
 import { buildSsoLoginUrl } from '../../features/auth/sso';
 import useSeoMeta from '../../utils/useSeoMeta';
+import { isLocalInstallation } from '../../utils/localInstallation';
 
 function LoginPage() {
   const navigate = useNavigate();
@@ -25,8 +26,11 @@ function LoginPage() {
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const title = translateApp('Начать работу с GrowerHub');
-  const description = translateApp('GrowerHub доступен бесплатно и без карты. Войдите, чтобы вести дневник растений, подключить устройства или сохранить демоферму.');
+  const local = isLocalInstallation();
+  const title = translateApp(local ? 'Вход на домашний сервер' : 'Начать работу с GrowerHub');
+  const description = local
+    ? translateApp('Введите логин и пароль владельца локального GrowerHub.')
+    : translateApp('GrowerHub доступен бесплатно и без карты. Войдите, чтобы вести дневник растений, подключить устройства или сохранить демоферму.');
 
   useSeoMeta({
     title,
@@ -74,59 +78,64 @@ function LoginPage() {
   };
 
   const isLoading = status === 'loading';
+  const passwordForm = (
+    <form className="login-form" onSubmit={handleSubmit}>
+      <FormField label={translateApp("Электронная почта")} htmlFor="login-email">
+        <input
+          id="login-email"
+          type="email"
+          name="email"
+          autoComplete="email"
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+          required
+        />
+      </FormField>
+
+      <FormField label={translateApp("Пароль")} htmlFor="login-password">
+        <input
+          id="login-password"
+          type="password"
+          name="password"
+          autoComplete="current-password"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          required
+        />
+      </FormField>
+
+      {error ? <div className="login-error">{error}</div> : null}
+
+      <Button type="submit" variant="primary" disabled={isLoading}>
+        {isLoading ? translateApp("Входим...") : translateApp("Войти")}
+      </Button>
+    </form>
+  );
 
   return (
     <div className="login-page">
       <div className="login-card">
         <h1>{title}</h1>
         <p className="login-intro">{description}</p>
-        {DEMO_PUBLIC_ENABLED ? <a className="demo-link" href="/app/demo/">{translateApp("Сначала попробовать демо без регистрации")}</a> : null}
-        <div className="login-sso">
-          <button type="button" className="login-sso__btn login-sso__btn--primary" onClick={() => handleSSO('yandex')}>{translateApp("Продолжить с Яндексом")}</button>
-          <button type="button" className="login-sso__btn" onClick={() => handleSSO('google')}>{translateApp("Продолжить с Google")}</button>
-        </div>
+        {local ? passwordForm : <>
+          {DEMO_PUBLIC_ENABLED ? <a className="demo-link" href="/app/demo/">{translateApp("Сначала попробовать демо без регистрации")}</a> : null}
+          <div className="login-sso">
+            <button type="button" className="login-sso__btn login-sso__btn--primary" onClick={() => handleSSO('yandex')}>{translateApp("Продолжить с Яндексом")}</button>
+            <button type="button" className="login-sso__btn" onClick={() => handleSSO('google')}>{translateApp("Продолжить с Google")}</button>
+          </div>
 
-        <details className="login-local">
-          <summary>{translateApp("Вход по паролю для существующих аккаунтов")}</summary>
-          <form className="login-form" onSubmit={handleSubmit}>
-            <FormField label={translateApp("Электронная почта")} htmlFor="login-email">
-              <input
-                id="login-email"
-                type="email"
-                name="email"
-                autoComplete="email"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                required
-              />
-            </FormField>
+          <details className="login-local">
+            <summary>{translateApp("Вход по паролю для существующих аккаунтов")}</summary>
+            {passwordForm}
+          </details>
 
-            <FormField label={translateApp("Пароль")} htmlFor="login-password">
-              <input
-                id="login-password"
-                type="password"
-                name="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                required
-              />
-            </FormField>
-
-            {error ? <div className="login-error">{error}</div> : null}
-
-            <Button type="submit" variant="primary" disabled={isLoading}>
-              {isLoading ? translateApp("Входим...") : translateApp("Войти")}
-            </Button>
-          </form>
-        </details>
-
-        <p className="login-legal">
-          {translateApp("Продолжая, вы принимаете")}{' '}
-          <a href={getPublicPath('terms', getCurrentLocale())}>{translateApp("условия использования")}</a>
-          {' '}{translateApp("и знакомитесь с")}{' '}
-          <a href={getPublicPath('privacy', getCurrentLocale())}>{translateApp("политикой конфиденциальности")}</a>.
-        </p>
+          <p className="login-legal">
+            {translateApp("Продолжая, вы принимаете")}{' '}
+            <a href={getPublicPath('terms', getCurrentLocale())}>{translateApp("условия использования")}</a>
+            {' '}{translateApp("и знакомитесь с")}{' '}
+            <a href={getPublicPath('privacy', getCurrentLocale())}>{translateApp("политикой конфиденциальности")}</a>.
+          </p>
+        </>}
       </div>
     </div>
   );

@@ -30,13 +30,17 @@ The internet goes down one evening. The greenhouse has power, the router still w
 3. Check the connection for every actuator. Zigbee2MQTT needs a reachable local coordinator. Each Grovika needs local MQTT support in its firmware and its own board profile. The cloud continues controlling the equipment during observation. Handover requires the entire farm to be ready and any active watering session to finish.
 4. Select **Transfer control to this server** in the local dashboard. After confirmation, choose a mode in the same section. Apply it immediately or schedule it for later. A pending change has a **Cancel** button. Once the equipment starts applying a change, its confirmation appears in the dashboard.
 
-For a new farm on an empty server, select **Start a new farm offline**. Add the farm, greenhouses and devices in your local dashboard. To connect a Grovika, prepare its profile from its device card and upload the file on the board's built-in page.
+On a new installation, select **Start a new farm offline** and create your farm and greenhouses in the local dashboard. Under **Devices**, open **Add Grovika** and enter the ID printed on its box or shown on the board’s own page. Open the new device card, select the local server connection, choose autonomous operation and download the board profile. On Grovika’s own page, open the GrowerHub server section, upload the profile and apply it. Look for a fresh reading in the local dashboard to confirm the connection.
+
+The same steps work for a new board on a farm that was transferred from the cloud. Wait for a fresh reading and an idle pump, then assign the sensor or pump to a greenhouse. For a backup cloud connection, claim the serial number in the same account on the website when you next have internet access. The home server checks the pairing automatically when reliability mode resumes.
 
 Save the home server's address on your phone and try signing in over home Wi-Fi before the next outage. Cloud notifications, fresh weather forecasts and other external services need internet access. Local routines need power, a working local network, the server and their sensors and actuators.
 
 ## What happens to changes made offline
 
 In reliability mode, a confirmed greenhouse name or routine setting is synchronized to the other side. If you change a fan threshold locally and rename the greenhouse on the website, both edits can be retained. If the same threshold was changed independently on both sides, the dashboard shows the two values and asks which to keep. The local value continues to govern the equipment until you choose. A one-off pump command is never replayed as a pending setting when internet access returns.
+
+During an outage, use the home dashboard for current readings and the activity log. This release synchronizes names and settings for linked greenhouses, routine parameters and custom rules. After handover, add new greenhouses or equipment assignments on the home server. Those changes to the farm layout do not automatically appear on the website.
 
 ## Update the application from the dashboard
 
@@ -54,6 +58,6 @@ In autonomous mode, recovery is a deliberate owner action. Disconnect the old se
 
 ## What we tested
 
-We blocked a home server's connections to the GrowerHub cloud for 43 seconds. During that interval we could sign in to the local dashboard, open three greenhouses and receive fresh messages from two real Zigbee devices. The cloud connector reconnected after the restriction was removed.
+We blocked access to GrowerHub from the home server and its containers for 55 seconds while the real farm was running. We signed in to the local dashboard during the outage. Four Zigbee devices and Grovika sent fresh readings, the server evaluated ten routines, and Home Assistant remained accessible. After reconnecting, we checked both directions of settings exchange. A farm name changed on the home server appeared on the website. Restoring the original name on the website carried that change back to the home server.
 
 We separately switched into autonomous mode and back on an isolated copy of the farm with its own MQTT broker and a simulated controller. All 52 watering history entries and 3,056 unique rule execution keys survived. This let us check mode transitions and history without replaying old commands on the equipment.
