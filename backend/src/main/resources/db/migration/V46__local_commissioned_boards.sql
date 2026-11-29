@@ -1,0 +1,1 @@
+ALTER TABLE farm_execution_targets ADD COLUMN local_only BOOLEAN NOT NULL DEFAULT FALSE;

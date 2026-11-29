@@ -6,4 +6,5 @@ import jakarta.persistence.*;
 public class FarmExecutionTargetEntity {
     @Id public String topicBase;
     @Column(nullable = false) public Integer farmId;
+    @Column(nullable = false) public boolean localOnly;
 }

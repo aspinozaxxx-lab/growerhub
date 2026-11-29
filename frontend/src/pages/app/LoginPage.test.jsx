@@ -58,3 +58,22 @@ it('otklonyaet vneshnij redirect', async () => {
   entry('/app/login/?redirect=https%3A%2F%2Fexample.invalid%2F');
   await waitFor(() => expect(screen.getByText('Account destination')).toBeInTheDocument());
 });
+
+it('pokazyvaet v lokalnom kabinete vhod vladeltsa srazu', async () => {
+  const marker = document.createElement('meta');
+  marker.name = 'growerhub-installation';
+  marker.content = 'local';
+  document.head.append(marker);
+  try {
+    entry('/app/login/');
+    expect(screen.getByRole('heading', { name: 'Вход на домашний сервер' })).toBeVisible();
+    expect(screen.getByLabelText('Пароль')).toBeVisible();
+    expect(screen.queryByText('Продолжить с Google')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Электронная почта'), { target: { value: 'owner@example.invalid' } });
+    fireEvent.change(screen.getByLabelText('Пароль'), { target: { value: 'example-password' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Войти', exact: true }));
+    await waitFor(() => expect(screen.getByText('Account destination')).toBeInTheDocument());
+  } finally {
+    marker.remove();
+  }
+});

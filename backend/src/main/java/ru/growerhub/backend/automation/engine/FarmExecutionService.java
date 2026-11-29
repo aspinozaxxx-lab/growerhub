@@ -61,12 +61,12 @@ public class FarmExecutionService {
                 .stream().map(c->new Change(c.id,c.mode,c.requestedAt,c.applyAfter)).toList();
     }
     private Status view(FarmExecutionEntity f) {
-        return new Status(f.farmId,local.enabled(),local.observeOnly(),f.authority,f.mode,f.revision,f.lastContact,pending(f),applying(f),f.linkHash!=null);
+        return new Status(f.farmId,local.enabled(),local.observeOnly(),f.authority,f.mode,f.revision,f.lastContact,pending(f),applying(f),f.linkHash!=null,local.enabled() ? localOnlyBoards(f.farmId) : List.of());
     }
     public Status status(int id, AuthenticatedUser user) {
         own(id, user, false);
         return farms.findById(id).map(this::view).orElseGet(() -> new Status(id,local.enabled(),local.observeOnly(),
-                local.enabled() ? "unassigned" : "cloud", local.enabled() ? "observation" : "cloud",0,null,List.of(),List.of(),false));
+                local.enabled() ? "unassigned" : "cloud", local.enabled() ? "observation" : "cloud",0,null,List.of(),List.of(),false,List.of()));
     }
     public Status plan(int id, AuthenticatedUser user, Plan request) {
         own(id, user, true);
@@ -278,14 +278,52 @@ public class FarmExecutionService {
     public void initializeNewFarm(int id,AuthenticatedUser owner) {
         if (local.enabled() && !local.observeOnly()) standalone(id,owner,Set.of());
     }
-    public void updateLocalRoutes(int id,Set<String> routes) {
+    public void updateLocalRoutes(int id, Set<String> routes, java.util.function.Predicate<String> confirmedOfflineBoard) {
         if (!local.enabled() || local.observeOnly()) return;
-        var f=farms.lock(id).orElse(null);
-        if (f!=null && "local".equals(f.authority)) {
-            if (f.nodeToken!=null && !targets.findByFarmId(id).stream().map(t->t.topicBase).collect(java.util.stream.Collectors.toSet()).containsAll(routes))
-                throw conflict("Сначала передайте новый координатор или Grovika этой ферме");
-            setTargets(f,routes);
+        var farm = farms.lock(id).orElse(null);
+        if (farm == null || !"local".equals(farm.authority)) return;
+        if (farm.nodeToken != null) {
+            for (String route : routes) {
+                if (targets.findById(route).isPresent()) continue;
+                if (!"autonomous".equals(farm.mode) || !route.matches("gh/dev/GROVIKA_[A-F0-9]{6}") ||
+                        !confirmedOfflineBoard.test(route.substring("gh/dev/".length())))
+                    throw conflict("Для новой Grovika включите автономный режим и дождитесь показания платы с локального MQTT");
+                var target = new FarmExecutionTargetEntity();
+                target.farmId = id;
+                target.topicBase = route;
+                target.localOnly = true;
+                targets.save(target);
+            }
         }
+        setTargets(farm, routes);
+    }
+    public List<String> localOnlyBoards(int farm) {
+        return targets.findByFarmId(farm).stream().filter(t -> t.localOnly && t.topicBase.startsWith("gh/dev/"))
+                .map(t -> t.topicBase.substring("gh/dev/".length())).sorted().toList();
+    }
+    public void verifyCommissioningOrigin(int id, String token, UUID generation) {
+        if (local.enabled() || token == null || token.length() != 43 || generation == null ||
+                !farms.existsByFarmIdAndGenerationAndLinkHash(id, generation, digest(token)))
+            throw new DomainException("forbidden", "Недействительная привязка");
+    }
+    public List<String> registerCloudBoards(int farm, Set<String> boards) {
+        var accepted = new ArrayList<String>();
+        for (String board : boards) {
+            String topic = "gh/dev/" + board;
+            var target = targets.findById(topic).orElseGet(FarmExecutionTargetEntity::new);
+            if (target.farmId != null && target.farmId != farm) continue;
+            target.farmId = farm;
+            target.topicBase = topic;
+            targets.save(target);
+            accepted.add(board);
+        }
+        return List.copyOf(accepted);
+    }
+    public void confirmRegisteredBoard(NodeWork node, String device) {
+        var farm = farms.lock(node.farmId()).orElseThrow();
+        if (!local.enabled() || !farm.generation.equals(node.generation()) || farm.revision != node.revision() ||
+                !"local".equals(farm.authority) || !"reliability".equals(farm.mode)) return;
+        targets.findById("gh/dev/" + device).filter(t -> t.farmId.equals(farm.farmId)).ifPresent(t -> t.localOnly = false);
     }
     private void setTargets(FarmExecutionEntity f,Set<String> routes) {
         for (String topic : routes) {
@@ -326,7 +364,8 @@ public class FarmExecutionService {
                 Set.of("autonomous","reliability").contains(a.mode)).findFirst().orElse(null);
         if (c==null) return null;
         c.status="applying";
-        var devices=targets.findByFarmId(id).stream().map(t -> t.topicBase).filter(t -> t.startsWith("gh/dev/"))
+        var devices=targets.findByFarmId(id).stream().filter(t -> !t.localOnly || "autonomous".equals(c.mode))
+                .map(t -> t.topicBase).filter(t -> t.startsWith("gh/dev/"))
                 .map(t -> t.substring("gh/dev/".length())).toList();
         return new Policy(c.id,c.mode,f.revision+1,devices);
     }

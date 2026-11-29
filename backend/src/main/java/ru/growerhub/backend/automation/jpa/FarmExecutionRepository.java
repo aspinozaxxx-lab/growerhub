@@ -7,6 +7,7 @@ import org.springframework.data.repository.query.Param;
 
 public interface FarmExecutionRepository extends JpaRepository<FarmExecutionEntity, Integer> {
     boolean existsByAuthorityNot(String authority);
+    boolean existsByFarmIdAndGenerationAndLinkHash(int farmId, java.util.UUID generation, String linkHash);
     java.util.List<FarmExecutionEntity> findByNodeTokenIsNotNull();
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select f from FarmExecutionEntity f where f.farmId = :id")

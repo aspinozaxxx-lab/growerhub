@@ -125,6 +125,30 @@ class FarmAutomationIntegrationTest extends IntegrationTestBase {
     }
 
     @Test
+    void cloudAcknowledgesOnlyCommissionedBoardsThatBelongToTheLinkedOwner() {
+        var owner = createUser("native-local-owner@example.com", "user");
+        var other = createUser("native-other-owner@example.com", "user");
+        String token = buildToken(owner.getId());
+        int farm = createFarm(token, "Теплица");
+        var pairing = given().auth().oauth2(token).post("/api/automation/farms/"+farm+"/execution/pair")
+                .then().statusCode(200).extract().jsonPath();
+        for (var item : Map.of("GROVIKA_ABCDEF", owner, "GROVIKA_AAAAAA", other).entrySet()) {
+            var board = DeviceEntity.create();
+            board.setDeviceId(item.getKey());
+            board.setName(item.getKey());
+            board.setUserId(item.getValue().getId());
+            deviceRepository.save(board);
+        }
+        jdbcTemplate.update("UPDATE farm_execution SET authority='local',mode='reliability',revision=3 WHERE farm_id=?",farm);
+        var report = Map.of("generation",pairing.getString("generation"),"mode","reliability","revision",3,
+                "commissionedBoards",List.of("GROVIKA_ABCDEF","GROVIKA_AAAAAA","GROVIKA_FFFFFF"));
+        given().header("X-Farm-Link",pairing.getString("token")).contentType("application/json").body(report)
+                .post("/api/farm-node/"+farm+"/report").then().statusCode(200)
+                .body("registeredBoards",equalTo(List.of("GROVIKA_ABCDEF")));
+        assertEquals(1,jdbcTemplate.queryForObject("SELECT count(*) FROM farm_execution_targets WHERE farm_id=?",Integer.class,farm));
+    }
+
+    @Test
     void userOwnsMultipleFarmsAndCanMoveGreenhouseBetweenThem() {
         UserEntity admin = createUser("farm-admin@example.com", "admin");
         UserEntity other = createUser("farm-other@example.com", "user");

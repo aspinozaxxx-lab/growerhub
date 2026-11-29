@@ -9,7 +9,7 @@ public final class FarmExecutionData {
     private FarmExecutionData() {}
     public record Change(UUID id, String mode, Instant requestedAt, Instant applyAfter) {}
     public record Status(int farmId, boolean local, boolean observation, String authority, String mode,
-                         long revision, Instant lastContact, List<Change> pending, List<Change> applying, boolean linked) {}
+                         long revision, Instant lastContact, List<Change> pending, List<Change> applying, boolean linked, List<String> localOnlyBoards) {}
     public record Plan(UUID id, String mode, long expectedRevision, Instant applyAfter) {}
     public record Snapshot(java.nio.file.Path file, String checksum) {}
     public record Pairing(int farmId, UUID generation, String token) {}
@@ -22,7 +22,15 @@ public final class FarmExecutionData {
     public record SettingsExchange(UUID generation, ObjectNode base, ObjectNode current) {}
     public record SettingsReceipt(UUID generation, ObjectNode changes, ObjectNode baseline, ObjectNode conflicts) {}
     public record Resolution(String path,boolean useLocal,ObjectNode expected) {}
-    public record Report(UUID generation, String mode, long revision, UUID appliedChange) {}
+    public record Report(UUID generation, String mode, long revision, UUID appliedChange, List<String> commissionedBoards) {
+        public Report(UUID generation, String mode, long revision, UUID appliedChange) {
+            this(generation, mode, revision, appliedChange, List.of());
+        }
+    }
     public record Receipt(UUID generation, String authority, String mode, long revision,
-                          Instant receivedAt, List<Change> pending) {}
+                          Instant receivedAt, List<Change> pending, List<String> registeredBoards) {
+        public Receipt(UUID generation, String authority, String mode, long revision, Instant receivedAt, List<Change> pending) {
+            this(generation, authority, mode, revision, receivedAt, pending, List.of());
+        }
+    }
 }
