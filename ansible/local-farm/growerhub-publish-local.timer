@@ -1,0 +1,10 @@
+[Unit]
+Description=Publish newly deployed GrowerHub releases for linked servers
+
+[Timer]
+OnBootSec=90s
+OnUnitInactiveSec=2min
+Unit=growerhub-publish-local.service
+
+[Install]
+WantedBy=timers.target

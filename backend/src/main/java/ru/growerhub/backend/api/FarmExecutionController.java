@@ -1,0 +1,73 @@
+package ru.growerhub.backend.api;
+
+import java.util.UUID;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
+import ru.growerhub.backend.automation.AutomationFacade;
+import ru.growerhub.backend.automation.contract.FarmExecutionData.*;
+import ru.growerhub.backend.common.contract.AuthenticatedUser;
+
+@RestController
+public class FarmExecutionController {
+    private final AutomationFacade automation;
+    public FarmExecutionController(AutomationFacade automation) { this.automation = automation; }
+
+    @GetMapping("/api/automation/farms/{farm}/execution")
+    public Status status(@PathVariable int farm, @AuthenticationPrincipal AuthenticatedUser user) {
+        return automation.farmExecution(farm,user);
+    }
+    @PostMapping("/api/automation/farms/{farm}/execution/changes")
+    public Status plan(@PathVariable int farm, @AuthenticationPrincipal AuthenticatedUser user, @RequestBody Plan change) {
+        return automation.planFarmExecution(farm,user,change);
+    }
+    @DeleteMapping("/api/automation/farms/{farm}/execution/changes/{id}")
+    public Status cancel(@PathVariable int farm, @PathVariable UUID id, @AuthenticationPrincipal AuthenticatedUser user) {
+        return automation.cancelFarmExecution(farm,user,id);
+    }
+    @PostMapping("/api/automation/farms/{farm}/execution/pair")
+    public ResponseEntity<Pairing> pair(@PathVariable int farm, @AuthenticationPrincipal AuthenticatedUser user) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(automation.pairFarmNode(farm,user));
+    }
+    @PostMapping("/api/farm-node/{farm}/report")
+    public Receipt report(@PathVariable int farm, @RequestHeader(value="X-Farm-Link",required=false) String link, @RequestBody Report report) {
+        return automation.receiveFarmReport(farm,link,report);
+    }
+    @PostMapping("/api/automation/farms/{farm}/execution/import")
+    public Status importPairing(@PathVariable int farm, @AuthenticationPrincipal AuthenticatedUser user, @RequestBody Pairing p) {
+        return automation.importFarmPairing(farm,user,p);
+    }
+    @PostMapping("/api/automation/farms/{farm}/execution/freeze")
+    public Status freeze(@PathVariable int farm,@AuthenticationPrincipal AuthenticatedUser user) {
+        return automation.freezeFarm(farm,user);
+    }
+    @PostMapping("/api/automation/farms/{farm}/execution/recover")
+    public Status recover(@PathVariable int farm,@AuthenticationPrincipal AuthenticatedUser user,@RequestBody Recovery request) {
+        return automation.recoverFarm(farm,user,request);
+    }
+    @PostMapping("/api/automation/farms/{farm}/execution/checkpoint")
+    public Status seal(@PathVariable int farm,@AuthenticationPrincipal AuthenticatedUser user,@RequestBody Transition receipt) {
+        return automation.sealFarm(farm,user,receipt);
+    }
+    @PostMapping("/api/farm-node/{farm}/grant")
+    public Receipt grant(@PathVariable int farm,@RequestHeader(value="X-Farm-Link",required=false) String link,@RequestBody Transition receipt) {
+        return automation.grantFarm(farm,link,receipt);
+    }
+    @PostMapping("/api/farm-node/{farm}/claim")
+    public Receipt claim(@PathVariable int farm,@RequestHeader(value="X-Farm-Link",required=false) String link,@RequestBody Transition change) {
+        return automation.claimRemoteChange(farm,link,change);
+    }
+    @PostMapping("/api/farm-node/{farm}/settings")
+    public SettingsReceipt settings(@PathVariable int farm,@RequestHeader(value="X-Farm-Link",required=false) String link,@RequestBody SettingsExchange payload) {
+        return automation.exchangeFarmSettings(farm,link,payload);
+    }
+    @GetMapping("/api/automation/farms/{farm}/execution/conflicts")
+    public com.fasterxml.jackson.databind.node.ObjectNode conflicts(@PathVariable int farm,@AuthenticationPrincipal AuthenticatedUser user) {
+        return automation.farmConflicts(farm,user);
+    }
+    @PostMapping("/api/automation/farms/{farm}/execution/resolve")
+    public com.fasterxml.jackson.databind.node.ObjectNode resolve(@PathVariable int farm,@AuthenticationPrincipal AuthenticatedUser user,@RequestBody Resolution decision) {
+        return automation.resolveFarmConflict(farm,user,decision);
+    }
+}

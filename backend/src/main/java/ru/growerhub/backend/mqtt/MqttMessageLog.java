@@ -24,11 +24,17 @@ public class MqttMessageLog {
     }
 
     public void recordInbound(String topic, byte[] payload, String kind) {
+        if (isEnrollment(topic,payload)) return;
         record("in", topic, resolveSender(topic, null), kind, payload);
     }
 
     public void recordOutbound(String topic, byte[] payload) {
+        if (isEnrollment(topic,payload)) return;
         record("out", topic, "backend", "cmd", payload);
+    }
+    static boolean isEnrollment(String topic,byte[] payload) {
+        return topic!=null && topic.startsWith("gh/dev/") && topic.endsWith("/cmd") && payload!=null &&
+                new String(payload,java.nio.charset.StandardCharsets.UTF_8).contains("broker.enroll");
     }
 
     public synchronized List<MqttRecordedMessage> list(String topicFilter, String senderFilter, Integer limit) {

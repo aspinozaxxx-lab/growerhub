@@ -8,6 +8,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -33,6 +34,10 @@ import org.springframework.beans.factory.ObjectProvider;
 import ru.growerhub.backend.automation.engine.WateringPlanEngine;
 import ru.growerhub.backend.automation.engine.RuleService;
 import ru.growerhub.backend.automation.engine.ControlService;
+import ru.growerhub.backend.automation.engine.FarmExecutionService;
+import ru.growerhub.backend.automation.engine.FarmConfigurationService;
+import ru.growerhub.backend.automation.engine.FarmReleaseService;
+import ru.growerhub.backend.automation.contract.FarmExecutionData;
 import ru.growerhub.backend.automation.contract.ControlData;
 import ru.growerhub.backend.automation.contract.RuleData;
 import ru.growerhub.backend.common.config.automation.WateringPlanSettings;
@@ -149,6 +154,9 @@ public class AutomationFacade {
     private final ObjectProvider<DemoFacade> demos;
     private final RuleService rules;
     private final ControlService controls;
+    private final FarmExecutionService execution;
+    private final FarmConfigurationService farmConfiguration;
+    private final FarmReleaseService farmReleases;
 
     public AutomationFacade(
             AutomationRoomRepository roomRepository,
@@ -170,7 +178,7 @@ public class AutomationFacade {
             java.time.Clock clock,
             WateringPlanEngine wateringPlans,
             WateringPlanSettings wateringPlanSettings,
-            WeatherSettings weatherSettings, WeatherForecastGateway weatherForecast, ObjectProvider<DemoFacade> demos, RuleService rules, ControlService controls
+            WeatherSettings weatherSettings, WeatherForecastGateway weatherForecast, ObjectProvider<DemoFacade> demos, RuleService rules, ControlService controls, FarmExecutionService execution, FarmConfigurationService farmConfiguration, FarmReleaseService farmReleases
     ) {
         this.roomRepository = roomRepository;
         this.boxRepository = boxRepository;
@@ -194,7 +202,172 @@ public class AutomationFacade {
         this.weatherSettings = weatherSettings; this.weatherForecast = weatherForecast; this.demos = demos;
         this.rules = rules;
         this.controls = controls;
+        this.execution = execution;
+        this.farmConfiguration = farmConfiguration;
+        this.farmReleases=farmReleases;
     }
+
+    @Transactional(readOnly = true)
+    public FarmExecutionData.Status farmExecution(int id, AuthenticatedUser user) {
+        return execution.status(id, user);
+    }
+    public java.nio.file.Path farmReleaseFile(int id,String link,UUID generation,String file) {
+        execution.releaseAccess(id,link,generation);
+        return farmReleases.artifact(file);
+    }
+    public com.fasterxml.jackson.databind.node.ObjectNode localSoftware(int id,AuthenticatedUser user,String action,String release) {
+        if (!execution.localEnabled() || user==null || !user.isAdmin()) throw new DomainException("forbidden","Нужен локальный владелец установки");
+        var f=execution.ownedRecord(id,user);
+        var online=execution.updatesOnline() && f.nodeToken!=null;
+        return (action==null ? farmReleases.status() : farmReleases.request(f,action,release,online)).put("onlineCheck",online);
+    }
+    @Transactional
+    public FarmExecutionData.Status planFarmExecution(int id, AuthenticatedUser user, FarmExecutionData.Plan request) {
+        return execution.plan(id, user, request);
+    }
+    @Transactional
+    public FarmExecutionData.Status cancelFarmExecution(int id, AuthenticatedUser user, UUID change) {
+        return execution.cancel(id, user, change);
+    }
+    @Transactional
+    public FarmExecutionData.Pairing pairFarmNode(int id, AuthenticatedUser user) {
+        requireOwnedFarm(user, id);
+        var overview = getFarmsOverview(user);
+        var target = overview.farms().stream().filter(f -> f.id().equals(id)).findFirst().orElseThrow();
+        Set<String> routes = executionRoutes(user, target, overview.resourceCatalog());
+        for (var other : overview.farms()) {
+            if (other.id() != id && !java.util.Collections.disjoint(routes,executionRoutes(user,other,overview.resourceCatalog())))
+                throw new DomainException("conflict","Две фермы используют одну плату или координатор. Разделите их перед передачей управления");
+        }
+        return execution.pair(id,user,routes);
+    }
+    private Set<String> executionRoutes(AuthenticatedUser user, AutomationData.UserFarm farm, AutomationData.ResourceCatalog catalog) {
+        var slots = java.util.stream.Stream.concat(farm.slots().stream(),farm.greenhouses().stream().flatMap(g -> g.slots().stream())).toList();
+        var routes = new HashSet<String>();
+        for (var coordinator : slots.stream().map(AutomationData.ResourceBinding::zigbeeCoordinatorId).filter(Objects::nonNull).distinct().toList()) {
+            var source = zigbeeFacade.getCoordinator(user,coordinator);
+            if (!"ZIGBEE2MQTT".equalsIgnoreCase(source.transport())) throw new DomainException("conflict","Этому координатору требуется облачное подключение");
+            routes.add(source.baseTopic());
+        }
+        var sensors = slots.stream().map(AutomationData.ResourceBinding::nativeSensorId).filter(Objects::nonNull).collect(Collectors.toSet());
+        var pumps = slots.stream().map(AutomationData.ResourceBinding::nativePumpId).filter(Objects::nonNull).collect(Collectors.toSet());
+        for (var device : catalog.nativeDevices())
+            if (device.sensors().stream().anyMatch(s -> sensors.contains(s.id())) || device.pumps().stream().anyMatch(p -> pumps.contains(p.id())))
+                routes.add("gh/dev/" + device.deviceId());
+        return routes;
+    }
+    @Transactional
+    public FarmExecutionData.Receipt receiveFarmReport(int id, String token, FarmExecutionData.Report report) {
+        return execution.exchange(id, token, report);
+    }
+    @Transactional
+    public FarmExecutionData.Status importFarmPairing(int id, AuthenticatedUser user, FarmExecutionData.Pairing pairing) {
+        return execution.importPairing(id,user,pairing);
+    }
+    @Transactional
+    public FarmExecutionData.Status freezeFarm(int id, AuthenticatedUser user) {
+        requireOwnedFarm(user,id);
+        lockControlOwner(user.id());
+        var overview=getFarmsOverview(user);
+        var farm=overview.farms().stream().filter(f -> f.id()==id).findFirst().orElseThrow();
+        var routes=executionRoutes(user,farm,overview.resourceCatalog());
+        var slots=java.util.stream.Stream.concat(farm.slots().stream(),farm.greenhouses().stream().flatMap(g->g.slots().stream()))
+                .map(AutomationData.ResourceBinding::id).collect(Collectors.toSet());
+        if (controls.awaitingHardware(user,slots) || rules.dispatchInProgress(user,id,
+                farm.greenhouses().stream().map(AutomationData.Greenhouse::id).collect(Collectors.toSet())))
+            throw new DomainException("conflict","Дождитесь подтверждения текущих команд фермы");
+        for (var other : overview.farms()) {
+            if (other.id()!=id && !Collections.disjoint(routes,executionRoutes(user,other,overview.resourceCatalog())))
+                throw new DomainException("conflict","У соседней фермы появились общие каналы управления");
+        }
+        for (var d : overview.resourceCatalog().nativeDevices()) {
+            if (!routes.contains("gh/dev/"+d.deviceId())) continue;
+            var state=deviceFacade.getShadowState(d.deviceId());
+            if (!Boolean.TRUE.equals(d.isOnline()) || state==null || state.pump()==null ||
+                    !"off".equalsIgnoreCase(state.pump().status()) || state.brokerMode()==null)
+                throw new DomainException("conflict","Нужны свежие данные об остановке насоса и прошивка Grovika с локальным режимом");
+        }
+        if (pumpFacade.listActiveSessionProbes().stream().anyMatch(p -> Objects.equals(p.ownerId(),user.id()) || routes.contains("gh/dev/"+p.deviceKey())))
+            throw new DomainException("conflict","Дождитесь завершения полива");
+        return execution.freeze(id,user,routes);
+    }
+    @Transactional
+    public FarmExecutionData.Status sealFarm(int id, AuthenticatedUser user, FarmExecutionData.Transition receipt) {
+        return execution.seal(id,user,receipt);
+    }
+    @Transactional
+    public FarmExecutionData.Receipt grantFarm(int id, String token, FarmExecutionData.Transition receipt) {
+        return execution.grant(id,token,receipt);
+    }
+    @Transactional
+    public FarmExecutionData.Receipt claimRemoteChange(int id,String token,FarmExecutionData.Transition change) {
+        return execution.claimRemote(id,token,change);
+    }
+    @Transactional(readOnly=true)
+    public List<FarmExecutionData.NodeWork> localNodes() { return execution.localNodes(); }
+    @Transactional
+    public void receiveFarmReceipt(FarmExecutionData.NodeWork node,FarmExecutionData.Receipt receipt) {
+        execution.received(node,receipt);
+        if ("unassigned".equals(node.authority()) && node.checkpoint()!=null && "local".equals(receipt.authority()))
+            localFarmSettings(node);
+    }
+    public FarmExecutionData.SettingsExchange localFarmSettings(FarmExecutionData.NodeWork node) {
+        var owner=new AuthenticatedUser(requireRoom(node.farmId()).getUserId(),"user");
+        lockControlOwner(owner.id());
+        return farmConfiguration.outgoing(execution.settingsLocal(node.farmId(),node.generation()),owner);
+    }
+    public FarmExecutionData.SettingsReceipt exchangeFarmSettings(int id,String token,FarmExecutionData.SettingsExchange payload) {
+        if (payload==null) throw new DomainException("bad_request","Проверьте настройки фермы");
+        var owner=new AuthenticatedUser(requireRoom(id).getUserId(),"user");
+        lockControlOwner(owner.id());
+        return farmConfiguration.accept(execution.settingsCloud(id,token,payload.generation()),owner,payload);
+    }
+    public void receiveFarmSettings(FarmExecutionData.NodeWork node,FarmExecutionData.SettingsExchange sent,FarmExecutionData.SettingsReceipt receipt) {
+        var owner=new AuthenticatedUser(requireRoom(node.farmId()).getUserId(),"user");
+        lockControlOwner(owner.id());
+        farmConfiguration.received(execution.settingsLocal(node.farmId(),node.generation()),owner,sent,receipt);
+    }
+    public com.fasterxml.jackson.databind.node.ObjectNode farmConflicts(int id,AuthenticatedUser owner) {
+        return farmConfiguration.conflicts(execution.ownedRecord(id,owner));
+    }
+    public com.fasterxml.jackson.databind.node.ObjectNode resolveFarmConflict(int id,AuthenticatedUser owner,FarmExecutionData.Resolution request) {
+        lockControlOwner(owner.id());
+        return farmConfiguration.resolve(execution.ownedRecord(id,owner),owner,request,execution.localEnabled());
+    }
+    @Transactional
+    public void acceptFarmChange(FarmExecutionData.NodeWork node,FarmExecutionData.Change change) { execution.acceptRemote(node,change); }
+    @Transactional
+    public boolean takeAutonomyReceipt(FarmExecutionData.NodeWork node) { return execution.takeAutonomyReceipt(node); }
+    @Transactional
+    public FarmExecutionData.Policy localFarmPolicy(int farmId) { return execution.localPolicy(farmId); }
+    @Transactional
+    public void confirmFarmPolicy(int farmId,FarmExecutionData.Policy policy) { execution.confirmed(farmId,policy); }
+    @Transactional
+    public FarmExecutionData.Status recoverFarm(int id,AuthenticatedUser user,FarmExecutionData.Recovery request) {
+        var since=LocalDateTime.ofInstant(execution.recoveryRequested(id,user,request),ZoneOffset.UTC);
+        var overview=getFarmsOverview(user);
+        var farm=overview.farms().stream().filter(f->f.id()==id).findFirst().orElseThrow();
+        var routes=executionRoutes(user,farm,overview.resourceCatalog());
+        for (var device : overview.resourceCatalog().nativeDevices()) {
+            if (!routes.contains("gh/dev/"+device.deviceId())) continue;
+            var s=deviceFacade.getShadowState(device.deviceId());
+            if (s==null || !"cloud".equals(s.brokerMode()) || !"cloud".equals(s.brokerRoute()) || s.pump()==null ||
+                    !"off".equalsIgnoreCase(s.pump().status()) || !Boolean.TRUE.equals(device.isOnline()) ||
+                    device.lastSeenAt()==null || !device.lastSeenAt().isAfter(since))
+                throw new DomainException("conflict","Верните Grovika в облако на странице платы и дождитесь свежего состояния остановленного насоса");
+        }
+        for (var coordinator : zigbeeFacade.listCoordinators(user)) {
+            if (routes.contains(coordinator.baseTopic()) && !zigbeeFacade.confirmedRecoveryConnection(user,coordinator.id(),since))
+                throw new DomainException("conflict","Обновите реквизиты этого координатора, подключите облачный коннектор и дождитесь свежих данных");
+        }
+        return execution.recover(id,user,request);
+    }
+    @Transactional
+    public void publishForExecutor(String topic, Runnable publish) {
+        execution.publish(topic,publish);
+    }
+    @Transactional
+    public void publishFarmEnrollment(String topic,Runnable send) { execution.enroll(topic,send); }
 
     @Transactional(readOnly = true)
     public List<ControlData.Status> listControls(AuthenticatedUser user) { return controls.list(user); }
@@ -247,6 +420,7 @@ public class AutomationFacade {
     public RuleData.Preview previewRule(UUID id, RuleData.Definition definition, AuthenticatedUser user) { return rules.preview(id, definition, user); }
     public Map<String, Object> ruleSchema() { return rules.schema(); }
     public RuleData.Rule saveRule(UUID id, RuleData.Save command, AuthenticatedUser user) { return rules.save(id, command, user); }
+    public RuleData.Rule addLinkedRule(UUID id,RuleData.Save command,AuthenticatedUser user) { return rules.addLinked(id,command,user); }
     public RuleData.Rule toggleRule(UUID id, RuleData.Toggle command, AuthenticatedUser user) { return rules.toggle(id, command, user); }
     public RuleData.Rule restoreRule(UUID id, RuleData.Restore command, AuthenticatedUser user) { return rules.restore(id, command, user); }
     @Transactional(readOnly = true)
@@ -516,6 +690,7 @@ public class AutomationFacade {
             farm.setEnabled(request.enabled());
         }
         roomRepository.save(farm);
+        execution.initializeNewFarm(farm.getId(),user);
         return buildFarmsOverview(user);
     }
 
@@ -650,7 +825,7 @@ public class AutomationFacade {
                 new AutomationData.SaveResourcesRequest(slots),
                 buildOwnedCatalog(user)
         );
-        return buildFarmsOverview(user);
+        return overviewAfterRoutesChange(user,farm.getId());
     }
 
     public AutomationData.FarmsOverview replaceGreenhouseSlots(
@@ -678,7 +853,15 @@ public class AutomationFacade {
                 buildOwnedCatalog(user)
         );
         syncAffectedPumps(previousPumpId, automationPumpId(greenhouse.getId()));
-        return buildFarmsOverview(user);
+        return overviewAfterRoutesChange(user,greenhouse.getRoomId());
+    }
+    private AutomationData.FarmsOverview overviewAfterRoutesChange(AuthenticatedUser user,int farmId) {
+        var overview=buildFarmsOverview(user);
+        if (execution.localEnabled()) {
+            var farm=overview.farms().stream().filter(f->f.id()==farmId).findFirst().orElseThrow();
+            execution.updateLocalRoutes(farmId,executionRoutes(user,farm,overview.resourceCatalog()));
+        }
+        return overview;
     }
 
     public AutomationData.FarmsOverview replaceGreenhousePlants(
@@ -1523,9 +1706,10 @@ public class AutomationFacade {
     public void evaluateAll() {
         Set<Integer> demoOwners = userFacade.getDemoOwnerIds();
         List<AutomationRoomEntity> rooms = roomRepository.findAllByOrderByNameAscIdAsc().stream()
-                .filter(room -> !demoOwners.contains(room.getUserId())).toList();
+                .filter(room -> !demoOwners.contains(room.getUserId()) && execution.mayRun(room.getId())).toList();
+        Set<Integer> executableRooms = rooms.stream().map(AutomationRoomEntity::getId).collect(Collectors.toSet());
         List<AutomationBoxEntity> boxes = boxRepository.findAllByOrderByNameAscIdAsc().stream()
-                .filter(box -> !demoOwners.contains(box.getRoom().getUserId())).toList();
+                .filter(box -> executableRooms.contains(box.getRoomId())).toList();
         evaluateZones(rooms, boxes, buildCatalog(), nowUtc());
     }
 

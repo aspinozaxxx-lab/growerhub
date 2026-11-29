@@ -1,0 +1,11 @@
+[Unit]
+Description=Watch local GrowerHub update requests
+
+[Path]
+PathExists=/opt/growerhub-local/updates/requests/job
+PathExists=/opt/growerhub-local/updates/requests/cancel
+PathExists=/opt/growerhub-local/updates/transaction.json
+Unit=growerhub-local-update.service
+
+[Install]
+WantedBy=multi-user.target

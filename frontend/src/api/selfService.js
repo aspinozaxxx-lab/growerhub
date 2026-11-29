@@ -21,6 +21,8 @@ async function requestJson(url, init = {}) {
 }
 
 export const fetchOnboardingStatus = () => requestJson('/api/onboarding/status');
+export const farmExecutionRequest = (farmId, path = '', method = 'GET', body) =>
+  requestJson(`/api/automation/farms/${farmId}/execution${path}`, { method, body: body === undefined ? undefined : JSON.stringify(body) });
 
 export const completeOnboarding = () => requestJson('/api/onboarding/complete', { method: 'POST' });
 

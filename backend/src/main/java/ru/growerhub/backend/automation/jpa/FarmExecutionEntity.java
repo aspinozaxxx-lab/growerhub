@@ -1,0 +1,22 @@
+package ru.growerhub.backend.automation.jpa;
+
+import jakarta.persistence.*;
+import java.time.Instant;
+import java.util.UUID;
+
+@Entity @Table(name = "farm_execution")
+public class FarmExecutionEntity {
+    @Id public Integer farmId;
+    @Column(nullable = false) public UUID generation;
+    @Column(nullable = false) public String authority;
+    @Column(nullable = false) public String mode;
+    public long revision;
+    public String linkHash;
+    public Instant lastContact;
+    public UUID acceptedChange;
+    public String nodeToken;
+    public boolean reportDue;
+    public String checkpoint;
+    @Column(columnDefinition="TEXT") public String settingsBase;
+    @Column(columnDefinition="TEXT") public String settingsConflicts;
+}

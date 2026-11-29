@@ -94,6 +94,11 @@ export function validateConfig(config) {
       || !config.cloud.password || config.cloud.client_id !== config.cloud.username
       || config.cloud.base_topic !== `gh/z2m/${config.cloud.username}`) throw new Error('invalid_cloud_identity');
   if (config.cloud.ca_file !== undefined && (typeof config.cloud.ca_file !== 'string' || !config.cloud.ca_file)) throw new Error('invalid_ca_file');
+  if (config.forward_commands !== undefined && typeof config.forward_commands !== 'boolean') throw new Error('invalid_command_mode');
+  if (config.authority !== undefined && (!['cloud','local'].includes(config.authority?.side) ||
+      config.authority.file !== '/run/farm-authority/owner.json' ||
+      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(config.authority.generation))) throw new Error('invalid_authority');
+  if (config.local.client_id !== undefined && !/^[A-Za-z0-9_-]{1,120}$/u.test(config.local.client_id)) throw new Error('invalid_local_client');
   const limits = { max_message_bytes: 1048576, reconnect_ms: 5000, connect_timeout_ms: 30000, keepalive_seconds: 30, ...config.limits };
   for (const value of Object.values(limits)) {
     if (!Number.isSafeInteger(value) || value < 1) throw new Error('invalid_limits');
@@ -122,7 +127,7 @@ export function startConnector(configuration, { connect = mqtt.connect, log = (c
     will: { topic: `${config.cloud.base_topic}/bridge/relay/bridge/state`,
       payload: envelope('{"state":"offline"}', false), qos: 0, retain: true },
   });
-  const local = connect({ ...options(config.local, `${config.cloud.client_id}-local`), protocol: 'mqtt' });
+  const local = connect({ ...options(config.local, config.local.client_id ?? `${config.cloud.client_id}-local`), protocol: 'mqtt' });
   const connected = () => !stopped && cloud.connected && local.connected;
   const publish = (client, topic, payload, retain) => {
     if (!connected()) return;
@@ -147,7 +152,7 @@ export function startConnector(configuration, { connect = mqtt.connect, log = (c
     routes = inventoryRoutes(inventory);
     if (routes.ambiguous.size) log(`ambiguous_names:${routes.ambiguous.size}`);
     const nextLocal = new Set([...routes.states].map((topic) => `${config.local.base_topic}/${topic}`));
-    const nextCloud = new Set([...routes.commands, ...BRIDGE_COMMANDS.map((name) => `bridge/request/${name}`)]
+    const nextCloud = new Set(config.forward_commands === false ? [] : [...routes.commands, ...BRIDGE_COMMANDS.map((name) => `bridge/request/${name}`)]
       .map((topic) => `${config.cloud.base_topic}/${topic}`));
     if (local.connected) {
       const removed = [...localFilters].filter((topic) => !nextLocal.has(topic));
@@ -213,6 +218,8 @@ export function startConnector(configuration, { connect = mqtt.connect, log = (c
     }
   });
   cloud.on('message', (topic, buffer, packet) => {
+    if (config.forward_commands === false) return;
+    if (!ownsRoute(config)) return;
     if (!connected() || !commandReady || packet.retain || packet.dup
         || !topic.startsWith(`${config.cloud.base_topic}/`)) return;
     const relative = topic.slice(config.cloud.base_topic.length + 1);
@@ -232,9 +239,36 @@ export function startConnector(configuration, { connect = mqtt.connect, log = (c
   };
 }
 
+export function ownsRoute(config, read = readFileSync) {
+  if (!config.authority) return true;
+  try {
+    const current = JSON.parse(read(config.authority.file, 'utf8'));
+    return current.owner === config.authority.side && current.generation === config.authority.generation;
+  } catch { return false; }
+}
+
+export function manageConnector(config, start = startConnector) {
+  validateConfig(config);
+  let relay;
+  let stopped = false;
+  let pending = Promise.resolve();
+  const check = () => {
+    pending = pending.then(async () => {
+      // Lokalnyj relay mozhet prinimat pokazanija do peredachi prava na komandy.
+      const enabled = !stopped && (config.authority?.side !== 'cloud' || ownsRoute(config));
+      if (relay && !enabled) { const previous = relay; relay = null; await previous.stop(); }
+      if (!relay && enabled) relay = start(config);
+    });
+    return pending;
+  };
+  const timer = config.authority?.side === 'cloud' ? setInterval(check, 1000) : null;
+  check();
+  return { async stop() { stopped = true; if (timer) clearInterval(timer); await check(); } };
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const connector = startConnector(JSON.parse(readFileSync(process.argv[2] || '/app/connector.json', 'utf8')));
+    const connector = manageConnector(JSON.parse(readFileSync(process.argv[2] || '/app/connector.json', 'utf8')));
     for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => connector.stop().then(() => process.exit(0)));
   } catch { console.error('invalid_config_or_ca'); process.exitCode = 1; }
 }

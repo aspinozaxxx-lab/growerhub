@@ -37,18 +37,25 @@ public class RuleService {
     private final ZigbeeFacade zigbee;
     private final ObjectProvider<AutomationFacade> automation;
     private final ControlService controls;
+    private final FarmExecutionService execution;
     public RuleService(RuleRepository rules, RuleVersionRepository versions, RuleRunRepository runs, RuleEvaluator evaluator,
             RuleSettings settings, ObjectMapper json, Clock clock, UserFacade users, PlantFacade plants,
-            NotificationFacade notifications, ZigbeeFacade zigbee, ObjectProvider<AutomationFacade> automation, ControlService controls) {
+            NotificationFacade notifications, ZigbeeFacade zigbee, ObjectProvider<AutomationFacade> automation, ControlService controls, FarmExecutionService execution) {
         this.rules = rules; this.versions = versions; this.runs = runs; this.evaluator = evaluator; this.settings = settings;
         this.json = json; this.clock = clock; this.users = users; this.plants = plants;
         this.notifications = notifications; this.zigbee = zigbee; this.automation = automation;
         this.controls = controls;
+        this.execution = execution;
     }
     private record Snapshot(FarmsOverview farms, RuleEvaluator.Context context, Map<String, Boolean> areas) {}
     public List<Rule> list(AuthenticatedUser user) { require(user); return rules.findByUserIdOrderByUpdatedAtDesc(user.id()).stream().map(this::view).toList(); }
     public Map<String, Object> schema() { return evaluator.schema(); }
     public Rule get(UUID id, AuthenticatedUser user) { return view(owned(id, user)); }
+    public boolean dispatchInProgress(AuthenticatedUser user,int farm, Set<Integer> boxes) {
+        return runs.findByUserIdAndStatusIn(user.id(),List.of("dispatching")).stream()
+                .map(r->definition(r.definitionJson)).anyMatch(d->"ROOM".equals(d.scopeType()) && d.scopeId()==farm
+                        || "BOX".equals(d.scopeType()) && boxes.contains(d.scopeId()));
+    }
     public List<Version> versions(UUID id, AuthenticatedUser user) {
         owned(id, user); return versions.findByRuleIdOrderByRevisionDesc(id).stream().map(v -> new Version(v.revision, v.enabled, definition(v.definitionJson), v.createdAt)).toList();
     }
@@ -121,6 +128,13 @@ public class RuleService {
                 : " имеет равный приоритет: выигрывает более раннее неизменное время создания, затем ключ источника.");
     }
     public Rule save(UUID id, Save command, AuthenticatedUser user) {
+        return save(id,command,user,null);
+    }
+    public Rule addLinked(UUID sharedId,Save command,AuthenticatedUser user) {
+        if (sharedId==null || rules.existsById(sharedId)) throw conflict();
+        return save(null,command,user,sharedId);
+    }
+    private Rule save(UUID id, Save command, AuthenticatedUser user, UUID sharedId) {
         lock(user);
         if (command == null) throw bad("Заполните правило");
         var existing = id == null ? null : owned(id, user);
@@ -130,7 +144,7 @@ public class RuleService {
         if (command.enabled() && !check.conflicts().isEmpty()) throw bad(String.join(". ", check.conflicts()));
         if (command.enabled() && !check.readiness().isEmpty()) throw bad(String.join(". ", check.readiness()));
         var row = existing == null ? new RuleEntity() : existing;
-        if (existing == null) { row.id = UUID.randomUUID(); row.userId = user.id(); row.createdAt = now(); }
+        if (existing == null) { row.id = sharedId==null?UUID.randomUUID():sharedId; row.userId = user.id(); row.createdAt = now(); }
         row.revision++; row.enabled = command.enabled(); row.definitionJson = write(command.definition());
         var runtime = json.createObjectNode();
         if (existing != null && "connection_lost".equals(command.definition().trigger().path("type").asText())) {
@@ -174,7 +188,9 @@ public class RuleService {
         var s = snapshot(user);
         for (var row : rules.findByUserIdOrderByUpdatedAtDesc(ownerId)) {
             if (!row.enabled) continue;
-            var d = definition(row.definitionJson); var runtime = (ObjectNode) read(row.runtimeJson);
+            var d = definition(row.definitionJson);
+            if (!execution.mayRunScope(d.scopeType(), d.scopeId())) continue;
+            var runtime = (ObjectNode) read(row.runtimeJson);
             try {
                 var preview = preview(row.id, d, user, s);
                 var condition = evaluator.conditions(d, s.context(), runtime);
@@ -207,6 +223,7 @@ public class RuleService {
         var user = principal(ownerId); if (user == null) return null; lock(user);
         for (var run : runs.findByUserIdAndStatusIn(ownerId, List.of("waiting", "dispatching"))) {
             var d = definition(run.definitionJson);
+            if (!execution.mayRunScope(d.scopeType(), d.scopeId())) continue;
             if ("dispatching".equals(run.status)) {
                 if (run.leasedUntil == null || !run.leasedUntil.isAfter(now())) {
                     if (waitingWater(d, run)) resumeWatering(run, user);
@@ -248,6 +265,8 @@ public class RuleService {
     }
     public JsonNode execute(Step step) {
         lock(step.user()); var run = lease(step); var rule = rules.findById(run.ruleId).orElseThrow(RuleService::conflict);
+        var scope = definition(run.definitionJson);
+        if (!execution.mayRunScope(scope.scopeType(), scope.scopeId())) throw conflict();
         if (!rule.enabled || rule.revision != run.revision || !run.bindingFingerprint.equals(fingerprint(definition(run.definitionJson), step.user()))) throw conflict();
         var action = definition(run.definitionJson).actions().get(run.stepIndex);
         if ("notify".equals(action.get("type").asText())) {

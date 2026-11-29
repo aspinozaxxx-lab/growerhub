@@ -14,6 +14,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.SmartLifecycle;
 import ru.growerhub.backend.device.DeviceFacade;
+import ru.growerhub.backend.automation.AutomationFacade;
 import ru.growerhub.backend.zigbee.ZigbeeFacade;
 
 public class PahoMqttPublisher implements MqttPublisher, SmartLifecycle {
@@ -25,6 +26,7 @@ public class PahoMqttPublisher implements MqttPublisher, SmartLifecycle {
     private final MqttMessageLog messageLog;
     private final DeviceFacade deviceFacade;
     private final ZigbeeFacade zigbeeFacade;
+    private final AutomationFacade automation;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private MqttClient client;
 
@@ -34,7 +36,7 @@ public class PahoMqttPublisher implements MqttPublisher, SmartLifecycle {
             ObjectMapper objectMapper,
             MqttMessageLog messageLog,
             DeviceFacade deviceFacade,
-            ZigbeeFacade zigbeeFacade
+            ZigbeeFacade zigbeeFacade, AutomationFacade automation
     ) {
         this.settings = settings;
         this.debugSettings = debugSettings;
@@ -42,6 +44,7 @@ public class PahoMqttPublisher implements MqttPublisher, SmartLifecycle {
         this.messageLog = messageLog;
         this.deviceFacade = deviceFacade;
         this.zigbeeFacade = zigbeeFacade;
+        this.automation = automation;
     }
 
     @Override
@@ -51,7 +54,7 @@ public class PahoMqttPublisher implements MqttPublisher, SmartLifecycle {
             throw new IllegalStateException("MQTT client is not connected");
         }
         String topic = "gh/dev/" + deviceId + "/cmd";
-        publishSerialized(topic, cmd, 1, false);
+        automation.publishForExecutor(topic, () -> publishSerialized(topic, cmd, 1, false));
     }
 
     @Override
@@ -64,7 +67,15 @@ public class PahoMqttPublisher implements MqttPublisher, SmartLifecycle {
         if (!isRunning()) {
             throw new IllegalStateException("MQTT client is not connected");
         }
-        publishSerialized(topic, payload, qos, retained);
+        automation.publishForExecutor(topic, () -> publishSerialized(topic, payload, qos, retained));
+    }
+    @Override
+    public void publishEnrollment(String deviceId,java.util.Map<String,Object> profile) {
+        deviceFacade.requirePhysicalTarget(deviceId);
+        if (!"broker.enroll".equals(profile.get("type")) || !deviceId.equals(profile.get("device_id")) || !isRunning())
+            throw new IllegalStateException("Broker profile unavailable");
+        String topic="gh/dev/"+deviceId+"/cmd";
+        automation.publishFarmEnrollment(topic,()->publishSerialized(topic,profile,1,false));
     }
 
     private void publishSerialized(String topic, Object payloadObject, int qos, boolean retained) {
@@ -83,7 +94,7 @@ public class PahoMqttPublisher implements MqttPublisher, SmartLifecycle {
             throw new IllegalStateException("Failed to publish MQTT command", ex);
         }
         messageLog.recordOutbound(topic, payload);
-        if (debugSettings.isDebug()) {
+        if (debugSettings.isDebug() && !MqttMessageLog.isEnrollment(topic,payload)) {
             logger.info("MQTT DEBUG publish topic={} payload={}", topic, new String(payload, StandardCharsets.UTF_8));
         }
     }

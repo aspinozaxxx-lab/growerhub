@@ -78,6 +78,9 @@ public class DeviceFacade {
     private final PumpFacade pumpFacade;
     private final DeviceBrokerCredentialGateway brokerCredentialGateway;
     private final DeviceMqttSettings mqttSettings;
+    private final ru.growerhub.backend.device.contract.DeviceBrokerProfile.Sender profileSender;
+    private final java.nio.file.Path localProfiles;
+    private final boolean localInstallation;
     private final DeviceClaimSettings claimSettings;
     private final ru.growerhub.backend.user.UserFacade userFacade;
     private final SecureRandom secureRandom = new SecureRandom();
@@ -100,7 +103,9 @@ public class DeviceFacade {
             DeviceBrokerCredentialGateway brokerCredentialGateway,
             DeviceMqttSettings mqttSettings,
             DeviceClaimSettings claimSettings,
-            @Lazy ru.growerhub.backend.user.UserFacade userFacade
+            @Lazy ru.growerhub.backend.user.UserFacade userFacade, ru.growerhub.backend.device.contract.DeviceBrokerProfile.Sender profileSender,
+            ru.growerhub.backend.common.config.LocalFarmSettings installation,
+            @org.springframework.beans.factory.annotation.Value("${deployment.local.profiles-directory}") java.nio.file.Path localProfiles
     ) {
         this.deviceRepository = deviceRepository;
         this.deviceClaimLimitRepository = deviceClaimLimitRepository;
@@ -118,6 +123,9 @@ public class DeviceFacade {
         this.pumpFacade = pumpFacade;
         this.brokerCredentialGateway = brokerCredentialGateway;
         this.mqttSettings = mqttSettings;
+        this.profileSender=profileSender;
+        this.localProfiles=localProfiles;
+        this.localInstallation=installation.enabled();
         this.claimSettings = claimSettings;
         this.userFacade = userFacade;
     }
@@ -220,6 +228,56 @@ public class DeviceFacade {
         }
         DeviceEntity device = deviceRepository.findByDeviceId(deviceId).orElse(null);
         return device != null && userId.equals(device.getUserId());
+    }
+
+    @Transactional
+    public void enrollLocalBroker(String deviceId, ru.growerhub.backend.common.contract.AuthenticatedUser owner, ru.growerhub.backend.device.contract.DeviceBrokerProfile p) {
+        if (owner==null || !canUserAccessDevice(deviceId,owner.id())) throw new DomainException("not_found","Устройство не найдено");
+        requirePhysicalTarget(deviceId);
+        if (p==null || p.v()!=1 || !deviceId.equals(p.deviceId()) || !java.util.Set.of("autonomous","reliability").contains(java.util.Objects.toString(p.mode(),"")) ||
+                p.host()==null || !p.host().matches("[A-Za-z0-9.-]{1,95}") || p.port()<1 || p.port()>65535 ||
+                p.password()==null || !p.password().matches("[A-Za-z0-9_-]{43}") || p.ca()==null || p.ca().length()>2599 || p.ca().contains("PRIVATE KEY"))
+            throw new DomainException("unprocessable","Проверьте персональный профиль этой Grovika");
+        try {
+            var factory=java.security.cert.CertificateFactory.getInstance("X.509");
+            var ca=(java.security.cert.X509Certificate)factory.generateCertificate(new java.io.ByteArrayInputStream(p.ca().getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
+            ca.checkValidity();
+            if (ca.getBasicConstraints()<0) throw new java.security.cert.CertificateException();
+        } catch (java.security.cert.CertificateException ex) { throw new DomainException("unprocessable","В профиле нужен действующий сертификат центра фермы"); }
+        var state=getShadowState(deviceId);
+        var fw=getFirmwareStatus(deviceId);
+        if (fw==null || !fw.online() || state==null || !"cloud".equals(state.brokerMode()) || state.pump()==null || !"off".equalsIgnoreCase(state.pump().status()))
+            throw new DomainException("conflict","Дождитесь сообщения обновлённой Grovika и остановки насоса");
+        var command=new java.util.LinkedHashMap<String,Object>();
+        command.put("type","broker.enroll"); command.put("issued_at",java.time.Instant.now().minusSeconds(2).getEpochSecond());
+        command.put("v",1); command.put("mode",p.mode()); command.put("device_id",deviceId); command.put("host",p.host());
+        command.put("port",p.port()); command.put("ca",p.ca()); command.put("password",p.password()); command.put("revision",0);
+        profileSender.enroll(deviceId,command);
+    }
+    @Transactional(readOnly=true)
+    public byte[] localProfile(String deviceId,ru.growerhub.backend.common.contract.AuthenticatedUser owner) {
+        if (!localInstallation || owner==null || !deviceId.matches("GROVIKA_[0-9A-F]{6,12}") || !canUserAccessDevice(deviceId,owner.id()))
+            throw new DomainException("not_found","Устройство не найдено");
+        var file=localProfiles.resolve(deviceId+".json");
+        try {
+            if (!java.nio.file.Files.isRegularFile(file,java.nio.file.LinkOption.NOFOLLOW_LINKS) || java.nio.file.Files.size(file)>=4608)
+                throw new DomainException("not_found","У этой платы пока нет локального профиля");
+            return java.nio.file.Files.readAllBytes(file);
+        } catch(java.io.IOException e) { throw new DomainException("conflict","Профиль пока недоступен"); }
+    }
+
+    @Transactional(readOnly=true)
+    public void prepareLocalProfile(String deviceId,ru.growerhub.backend.common.contract.AuthenticatedUser owner,String mode) {
+        if (!localInstallation || owner==null || !owner.isAdmin() || !deviceId.matches("GROVIKA_[0-9A-F]{6}")
+                || !canUserAccessDevice(deviceId,owner.id())) throw new DomainException("not_found","Устройство не найдено");
+        if (!java.util.Set.of("autonomous","reliability").contains(java.util.Objects.toString(mode,"")))
+            throw new DomainException("bad_request","Выберите режим работы платы");
+        var request=localProfiles.resolveSibling("requests").resolve(deviceId+"."+mode);
+        try {
+            java.nio.file.Files.createFile(request);
+        } catch(java.nio.file.FileAlreadyExistsException e) {
+            // Povtornyj zapros budet obrabotan odin raz.
+        } catch(java.io.IOException e) { throw new DomainException("conflict","Служба подготовки локального профиля недоступна"); }
     }
 
     @Transactional
@@ -541,8 +599,15 @@ public class DeviceFacade {
 
         DeviceEntity device = deviceRepository.findByDeviceIdForUpdate(deviceId).orElse(null);
         if (device == null) {
-            recordFailedClaim(limit, userId, now);
-            throw new DeviceClaimRejectedException("not_found", "Устройство не найдено");
+            var admin=localInstallation ? userFacade.getAuthUser(userId) : null;
+            if (admin==null || !"admin".equals(admin.role()) || !deviceId.matches("GROVIKA_[0-9A-F]{6}")) {
+                recordFailedClaim(limit, userId, now);
+                throw new DeviceClaimRejectedException("not_found", "Устройство не найдено");
+            }
+            device=DeviceEntity.create();
+            device.setDeviceId(deviceId);
+            deviceIngestionService.applyDefaults(device,deviceId);
+            device=deviceRepository.saveAndFlush(device);
         }
 
         if (device.isSimulated()) throw new DomainException("forbidden", "Demo device cannot be claimed");

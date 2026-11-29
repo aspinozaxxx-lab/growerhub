@@ -18,8 +18,15 @@ public record DeviceShadowState(
         @JsonProperty("soil") SoilState soil,
         @JsonProperty("light") RelayState light,
         @JsonProperty("pump") RelayState pump,
-        @JsonProperty("scenarios") ScenariosState scenarios
+        @JsonProperty("scenarios") ScenariosState scenarios,
+        @JsonProperty("broker_mode") String brokerMode,
+        @JsonProperty("broker_route") String brokerRoute,
+        @JsonProperty("broker_policy_revision") Long brokerPolicyRevision
 ) {
+    public DeviceShadowState(ManualWateringState manual, String firmware, String hardware, Double soilMoisture,
+            Double airTemperature, Double airHumidity, AirState air, SoilState soil, RelayState light, RelayState pump, ScenariosState scenarios) {
+        this(manual,firmware,hardware,soilMoisture,airTemperature,airHumidity,air,soil,light,pump,scenarios,null,null,null);
+    }
     public DeviceShadowState(
             ManualWateringState manualWatering,
             String fwVer,

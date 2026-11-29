@@ -25,7 +25,7 @@ class ControlCleanupTest {
         when(demands.findById(row.id)).thenReturn(Optional.of(row));
         var settings = new ControlSettings(1000, 30, 120, 120, 10, 20, 200, 1, 100, 1, 86400, 900, 16, 90, 90, 200, 3600000);
         new ControlService(demands, channels, null, null, null, null, null, settings, users, null, null, new ObjectMapper(),
-                Clock.fixed(Instant.parse("2026-10-22T09:00:00Z"), ZoneOffset.UTC)).maintain();
+                Clock.fixed(Instant.parse("2026-10-22T09:00:00Z"), ZoneOffset.UTC), mock(FarmExecutionService.class)).maintain();
         verify(demands, never()).delete(any(ControlDemandEntity.class));
         verify(channels, never()).save(any());
         var order = inOrder(users, demands); order.verify(users).lockAccount(1); order.verify(demands).findById(row.id);

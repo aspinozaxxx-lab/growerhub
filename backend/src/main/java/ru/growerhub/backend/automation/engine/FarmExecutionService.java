@@ -1,0 +1,345 @@
+package ru.growerhub.backend.automation.engine;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.*;
+import org.springframework.stereotype.Service;
+import ru.growerhub.backend.automation.contract.FarmExecutionData.*;
+import ru.growerhub.backend.automation.jpa.*;
+import ru.growerhub.backend.common.config.LocalFarmSettings;
+import ru.growerhub.backend.common.contract.*;
+
+@Service
+public class FarmExecutionService {
+    private final FarmExecutionRepository farms;
+    private final FarmExecutionTargetRepository targets;
+    private final FarmExecutionChangeRepository changes;
+    private final AutomationRoomRepository rooms;
+    private final AutomationBoxRepository boxes;
+    private final LocalFarmSettings local;
+    private final Clock clock;
+    private final java.nio.file.Path maintenanceBarrier;
+    private final SecureRandom random = new SecureRandom();
+
+    public FarmExecutionService(FarmExecutionRepository farms, FarmExecutionTargetRepository targets,
+            FarmExecutionChangeRepository changes, AutomationRoomRepository rooms, AutomationBoxRepository boxes,
+            LocalFarmSettings local, Clock clock,@org.springframework.beans.factory.annotation.Value("${deployment.local.update-barrier}") java.nio.file.Path maintenanceBarrier) {
+        this.farms = farms; this.targets = targets; this.changes = changes;
+        this.rooms = rooms; this.boxes = boxes; this.local = local; this.clock = clock;
+        this.maintenanceBarrier=maintenanceBarrier;
+    }
+    private DomainException conflict(String message) { return new DomainException("conflict", message); }
+
+    private void own(int id, AuthenticatedUser user, boolean lock) {
+        if (user == null || (lock ? rooms.lockOwned(id, user.id()) : rooms.findByIdAndUserId(id, user.id())).isEmpty())
+            throw new DomainException("not_found", "Ферма не найдена");
+    }
+    private FarmExecutionEntity record(int id) {
+        return farms.lock(id).orElseGet(() -> {
+            var f = new FarmExecutionEntity();
+            f.farmId = id; f.generation = UUID.randomUUID(); f.authority = local.enabled() ? "unassigned" : "cloud";
+            f.mode = local.enabled() ? "observation" : "cloud";
+            return farms.saveAndFlush(f);
+        });
+    }
+    private List<FarmExecutionChangeEntity> pendingRows(FarmExecutionEntity f) {
+        return changes.findByFarmIdAndGenerationAndStatusOrderByRequestedAtDesc(f.farmId, f.generation, "pending");
+    }
+    private List<Change> pending(FarmExecutionEntity f) {
+        return pendingRows(f).stream().map(c -> new Change(c.id, c.mode, c.requestedAt, c.applyAfter)).toList();
+    }
+    private List<Change> outstanding(FarmExecutionEntity f) {
+        var applying=changes.findByFarmIdAndGenerationAndStatusOrderByRequestedAtDesc(f.farmId,f.generation,"applying");
+        return applying.isEmpty() ? pending(f) : applying.stream().map(c->new Change(c.id,c.mode,c.requestedAt,c.applyAfter)).toList();
+    }
+    private Status view(FarmExecutionEntity f) {
+        return new Status(f.farmId,local.enabled(),local.observeOnly(),f.authority,f.mode,f.revision,f.lastContact,pending(f),f.linkHash!=null);
+    }
+    public Status status(int id, AuthenticatedUser user) {
+        own(id, user, false);
+        return farms.findById(id).map(this::view).orElseGet(() -> new Status(id,local.enabled(),local.observeOnly(),
+                local.enabled() ? "unassigned" : "cloud", local.enabled() ? "observation" : "cloud",0,null,List.of(),false));
+    }
+    public Status plan(int id, AuthenticatedUser user, Plan request) {
+        own(id, user, true);
+        var f = record(id);
+        if (request == null || request.id() == null || !Set.of("cloud","autonomous","reliability").contains(Objects.toString(request.mode(),"")))
+            throw conflict("Выберите режим работы фермы");
+        var previous = changes.findById(request.id());
+        if (previous.isPresent()) {
+            var c = previous.get();
+            if (c.farmId != id || !c.generation.equals(f.generation) || !c.mode.equals(request.mode()) || c.baseRevision != request.expectedRevision())
+                throw conflict("Этот запрос уже отправлен с другими параметрами");
+            return view(f);
+        }
+        if (f.revision != request.expectedRevision()) throw conflict("Настройки уже изменились. Обновите страницу");
+        if (local.observeOnly()) throw conflict("Эта установка пока работает в режиме наблюдения");
+        if (local.enabled() && !"local".equals(f.authority)) throw conflict("Сначала передайте управление локальному серверу");
+        if (local.enabled() && "cloud".equals(request.mode())) throw conflict("Возврат всей фермы в облако подтверждается на сайте");
+        if (local.enabled() && f.nodeToken==null && "reliability".equals(request.mode())) throw conflict("Для обмена нужен привязанный облачный аккаунт");
+        if (!changes.findByFarmIdAndGenerationAndStatusOrderByRequestedAtDesc(id,f.generation,"applying").isEmpty())
+            throw conflict("Дождитесь подтверждения уже принятой смены режима");
+        if (!local.enabled() && f.linkHash == null && !"cloud".equals(request.mode())) throw conflict("Сначала привяжите домашний сервер");
+        Instant now = clock.instant();
+        for (var old : pendingRows(f)) old.status = "superseded";
+        var c = new FarmExecutionChangeEntity();
+        c.id = request.id(); c.farmId = id; c.generation = f.generation; c.mode = request.mode(); c.baseRevision = f.revision;
+        c.status = "pending"; c.requestedAt = now;
+        c.applyAfter = request.applyAfter() == null || request.applyAfter().isBefore(now) ? now : request.applyAfter();
+        changes.saveAndFlush(c);
+        return view(f);
+    }
+    public Status cancel(int id, AuthenticatedUser user, UUID change) {
+        own(id, user, true);
+        var f = record(id);
+        var c = changes.findById(change).filter(x -> x.farmId == id && x.generation.equals(f.generation))
+                .orElseThrow(() -> new DomainException("not_found","Запланированное изменение не найдено"));
+        if ("applied".equals(c.status) || "applying".equals(c.status)) throw conflict("Изменение уже принято в исполнение");
+        c.status = "cancelled";
+        return view(f);
+    }
+    private static String digest(String raw) {
+        try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(raw.getBytes(StandardCharsets.US_ASCII))); }
+        catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
+    }
+    public Pairing pair(int id, AuthenticatedUser user, Set<String> ownedRoutes) {
+        own(id, user, true);
+        var f = record(id);
+        if (local.enabled() || !"cloud".equals(f.authority)) throw conflict("Привязка доступна на сайте для фермы с облачным управлением");
+        for (var row : pendingRows(f)) row.status = "superseded";
+        byte[] bytes = new byte[32]; random.nextBytes(bytes);
+        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        for (String topic : ownedRoutes) {
+            var route = targets.findById(topic).orElseGet(FarmExecutionTargetEntity::new);
+            if (route.farmId != null && route.farmId != id) throw conflict("Координатор или Grovika уже переданы другой ферме");
+            route.topicBase = topic; route.farmId = id; targets.save(route);
+        }
+        f.generation = UUID.randomUUID(); f.linkHash = digest(token); f.lastContact = null;
+        return new Pairing(id, f.generation, token);
+    }
+    private FarmExecutionEntity linked(int id,String token,UUID generation) {
+        if (token == null || token.length() != 43) throw new DomainException("forbidden","Недействительная привязка");
+        var f = farms.lock(id).orElseThrow(() -> new DomainException("forbidden","Недействительная привязка"));
+        if (f.linkHash == null || !f.generation.equals(generation) || !MessageDigest.isEqual(
+                f.linkHash.getBytes(StandardCharsets.US_ASCII),digest(token).getBytes(StandardCharsets.US_ASCII)))
+            throw new DomainException("forbidden","Недействительная привязка");
+        return f;
+    }
+    public Status importPairing(int id, AuthenticatedUser user, Pairing p) {
+        own(id,user,true);
+        if (!local.enabled() || p == null || p.farmId() != id || p.generation() == null || p.token() == null || !p.token().matches("[A-Za-z0-9_-]{43}"))
+            throw conflict("Проверьте файл привязки и номер фермы");
+        var f = record(id);
+        if (!"unassigned".equals(f.authority) && !f.generation.equals(p.generation()))
+            throw conflict("Сначала завершите возврат этой фермы в облако");
+        f.generation = p.generation(); f.linkHash = digest(p.token()); f.nodeToken = p.token();
+        return view(f);
+    }
+    public Receipt exchange(int id, String token, Report r) {
+        if (local.enabled() || r == null) throw new DomainException("forbidden","Недействительная привязка");
+        var f = linked(id,token,r.generation());
+        if ("local".equals(f.authority) && r.revision() > f.revision) {
+            if (!Set.of("autonomous","reliability").contains(Objects.toString(r.mode(),""))) throw conflict("Некорректный режим узла");
+            f.mode = r.mode(); f.revision = r.revision(); f.acceptedChange = r.appliedChange();
+            if (f.acceptedChange != null) changes.findById(f.acceptedChange)
+                .filter(c -> c.farmId == id && c.generation.equals(f.generation) && "applying".equals(c.status))
+                .ifPresent(c -> c.status = "applied");
+            for (var row : changes.findByFarmIdAndGenerationAndStatusOrderByRequestedAtDesc(id,f.generation,"applying"))
+                if (row.baseRevision<f.revision) row.status="superseded";
+            for (var row : pendingRows(f))
+                if (row.baseRevision<f.revision && row.mode.equals(r.mode())) row.status="superseded";
+                else if (row.baseRevision<f.revision && !"cloud".equals(row.mode)) row.baseRevision=f.revision;
+        }
+        f.lastContact = clock.instant();
+        return new Receipt(f.generation, f.authority, f.mode, f.revision,f.lastContact,outstanding(f));
+    }
+    public Status freeze(int id, AuthenticatedUser user,Set<String> routes) {
+        own(id,user,true);
+        var f = record(id);
+        if (local.enabled() || f.linkHash == null || !"cloud".equals(f.authority) || f.lastContact == null ||
+                f.lastContact.isBefore(clock.instant().minusSeconds(60)) || routes.isEmpty() ||
+                !routes.equals(targets.findByFarmId(id).stream().map(t->t.topicBase).collect(java.util.stream.Collectors.toSet())))
+            throw conflict("Перед передачей управления нужен подключённый локальный сервер");
+        f.authority = "fenced"; f.mode = "handover"; f.revision++;
+        return view(f);
+    }
+    public Receipt grant(int id, String token, Transition request) {
+        if (local.enabled() || request == null || request.checkpoint() == null || !request.checkpoint().matches("[0-9a-f]{64}"))
+            throw conflict("Не подтверждена контрольная сумма снимка остановленной фермы");
+        var f = linked(id,token,request.generation());
+        if (!Objects.equals(f.checkpoint,request.checkpoint())) throw conflict("Снимок не совпадает с подтверждением передачи");
+        if ("fenced".equals(f.authority) && f.revision == request.revision()) {
+            f.authority="local"; f.mode="reliability"; f.revision++; f.lastContact=clock.instant();
+        } else if (!"local".equals(f.authority)) throw conflict("Передача управления уже изменилась");
+        return new Receipt(f.generation,f.authority,f.mode,f.revision,f.lastContact,pending(f));
+    }
+    public Status seal(int id, AuthenticatedUser user, Transition request) {
+        own(id,user,true);
+        var f=record(id);
+        if (request==null || !f.generation.equals(request.generation()) || request.revision()!=f.revision || request.checkpoint()==null ||
+                !request.checkpoint().matches("[0-9a-f]{64}") || !"fenced".equals(f.authority))
+            throw conflict("Снимок можно подтвердить только после остановки облачного исполнителя");
+        f.checkpoint=request.checkpoint();
+        return view(f);
+    }
+    public List<NodeWork> localNodes() {
+        if (!local.enabled()) return List.of();
+        return farms.findAll().stream().filter(f -> f.nodeToken!=null || "local".equals(f.authority)).map(f -> new NodeWork(f.farmId, f.generation,
+                f.nodeToken,f.authority,f.mode,f.revision,f.acceptedChange,f.reportDue,f.checkpoint)).toList();
+    }
+    public FarmExecutionEntity settingsLocal(int id,UUID generation) {
+        var f=farms.lock(id).orElseThrow();
+        if (!local.enabled() || local.observeOnly() || !f.generation.equals(generation) || !"local".equals(f.authority)
+                || !"reliability".equals(f.mode) || f.nodeToken==null) throw conflict("Обмен сейчас выключен");
+        return f;
+    }
+    public FarmExecutionEntity settingsCloud(int id,String token,UUID generation) {
+        var f=linked(id,token,generation);
+        if (local.enabled() || !"local".equals(f.authority) || !"reliability".equals(f.mode)) throw conflict("Обмен сейчас выключен");
+        return f;
+    }
+    public FarmExecutionEntity ownedRecord(int id,AuthenticatedUser owner) { own(id,owner,true); return record(id); }
+    public void releaseAccess(int id,String token,UUID generation) {
+        if (local.enabled()) throw conflict("Каталог выпусков доступен на сайте");
+        linked(id,token,generation);
+    }
+    public boolean updatesOnline() {
+        return local.enabled() && farms.findAll().stream().noneMatch(f->"autonomous".equals(f.mode) ||
+                outstanding(f).stream().anyMatch(c->"autonomous".equals(c.mode()) && !c.applyAfter().isAfter(clock.instant())));
+    }
+    private boolean paused() { return local.enabled() && java.nio.file.Files.exists(maintenanceBarrier); }
+    public void received(NodeWork sent, Receipt receipt) {
+        if (!local.enabled() || receipt==null || !sent.generation().equals(receipt.generation())) return;
+        var f=farms.lock(sent.farmId()).orElseThrow();
+        if (!f.generation.equals(receipt.generation()) || f.revision != sent.revision()) return;
+        f.lastContact=clock.instant(); f.reportDue=false;
+        if (!local.observeOnly() && "unassigned".equals(f.authority) && f.checkpoint!=null &&
+                f.checkpoint.equals(sent.checkpoint()) && "local".equals(receipt.authority()) && receipt.revision()==f.revision+1) {
+            f.authority="local"; f.mode=receipt.mode(); f.revision=receipt.revision();
+        }
+    }
+    public Status standalone(int id,AuthenticatedUser user,Set<String> routes) {
+        own(id,user,true);
+        var f=record(id);
+        if (!local.enabled() || local.observeOnly() || f.linkHash!=null || !"unassigned".equals(f.authority))
+            throw conflict("Автономный запуск доступен только для новой локальной фермы");
+        if (f.checkpoint!=null) throw conflict("Для этой фермы требуется передача управления");
+        setTargets(f,routes);
+        f.authority="local"; f.mode="autonomous"; f.revision=1;
+        return view(f);
+    }
+    public void initializeNewFarm(int id,AuthenticatedUser owner) {
+        if (local.enabled() && !local.observeOnly()) standalone(id,owner,Set.of());
+    }
+    public void updateLocalRoutes(int id,Set<String> routes) {
+        if (!local.enabled() || local.observeOnly()) return;
+        var f=farms.lock(id).orElse(null);
+        if (f!=null && "local".equals(f.authority)) {
+            if (f.nodeToken!=null && !targets.findByFarmId(id).stream().map(t->t.topicBase).collect(java.util.stream.Collectors.toSet()).containsAll(routes))
+                throw conflict("Сначала передайте новый координатор или Grovika этой ферме");
+            setTargets(f,routes);
+        }
+    }
+    private void setTargets(FarmExecutionEntity f,Set<String> routes) {
+        for (String topic : routes) {
+            var existing=targets.findById(topic).orElseGet(FarmExecutionTargetEntity::new);
+            if (existing.farmId!=null && !existing.farmId.equals(f.farmId)) throw conflict("Этот канал уже принадлежит другой ферме");
+            existing.topicBase=topic; existing.farmId=f.farmId; targets.save(existing);
+        }
+    }
+    public Receipt claimRemote(int id,String token,Transition request) {
+        if (local.enabled() || request==null) throw conflict("Недоступно для этого узла");
+        var f=linked(id,token,request.generation());
+        var c=changes.findById(request.change()).filter(a -> a.farmId==id && a.generation.equals(f.generation)).orElseThrow(() -> conflict("Запрос отменён"));
+        if (!"local".equals(f.authority) || f.revision!=request.revision() || c.baseRevision!=f.revision ||
+                c.applyAfter.isAfter(clock.instant()) || !Set.of("pending","applying").contains(c.status)) throw conflict("Запрос уже изменён");
+        c.status="applying";
+        return new Receipt(f.generation,f.authority,f.mode,f.revision,f.lastContact,List.of(new Change(c.id,c.mode,c.requestedAt,c.applyAfter)));
+    }
+    public void acceptRemote(NodeWork node,Change c) {
+        if (!local.enabled() || local.observeOnly() || c==null || "cloud".equals(c.mode())) return;
+        var f=farms.lock(node.farmId()).orElseThrow();
+        if (!f.generation.equals(node.generation()) || f.revision!=node.revision() || !"local".equals(f.authority) ||
+                changes.existsById(c.id())) return;
+        for (var row : pendingRows(f)) {
+            if (row.requestedAt.isAfter(c.requestedAt()) || row.requestedAt.equals(c.requestedAt())) return;
+            row.status="superseded";
+        }
+        var row=new FarmExecutionChangeEntity();
+        row.id=c.id(); row.farmId=f.farmId; row.generation=f.generation; row.mode=c.mode(); row.baseRevision=f.revision;
+        row.requestedAt=c.requestedAt(); row.applyAfter=c.applyAfter(); row.status="pending"; changes.save(row);
+    }
+    public Policy localPolicy(int id) {
+        if (!local.enabled() || local.observeOnly()) return null;
+        var f=farms.lock(id).orElseThrow();
+        if (!"local".equals(f.authority)) return null;
+        var inFlight=changes.findByFarmIdAndGenerationAndStatusOrderByRequestedAtDesc(id,f.generation,"applying");
+        var candidates=inFlight.isEmpty() ? pendingRows(f) : inFlight;
+        var c=candidates.stream().filter(a -> a.baseRevision==f.revision && !a.applyAfter.isAfter(clock.instant()) &&
+                Set.of("autonomous","reliability").contains(a.mode)).findFirst().orElse(null);
+        if (c==null) return null;
+        c.status="applying";
+        var devices=targets.findByFarmId(id).stream().map(t -> t.topicBase).filter(t -> t.startsWith("gh/dev/"))
+                .map(t -> t.substring("gh/dev/".length())).toList();
+        return new Policy(c.id,c.mode,f.revision+1,devices);
+    }
+    public void confirmed(int id,Policy p) {
+        var f=farms.lock(id).orElseThrow();
+        var c=changes.findById(p.id()).orElseThrow();
+        if (!local.enabled() || !"local".equals(f.authority) || !"applying".equals(c.status) || !f.generation.equals(c.generation) ||
+                c.farmId!=id || !c.mode.equals(p.mode()) || f.revision+1!=p.revision()) throw conflict("Режим уже изменился");
+        c.status="applied"; f.mode=p.mode(); f.revision=p.revision(); f.acceptedChange=c.id; f.reportDue=true;
+    }
+    public boolean takeAutonomyReceipt(NodeWork node) {
+        var f=farms.lock(node.farmId()).orElseThrow();
+        if (!local.enabled() || !"autonomous".equals(f.mode) || !f.generation.equals(node.generation()) ||
+                node.revision()!=f.revision || !f.reportDue) return false;
+        f.reportDue=false; return true;
+    }
+    public boolean mayRun(int id) {
+        if (local.observeOnly() || paused()) return false;
+        return farms.findById(id).map(this::canExecute).orElse(!local.enabled());
+    }
+    public boolean localEnabled() { return local.enabled(); }
+    public Instant recoveryRequested(int id,AuthenticatedUser user,Recovery request) {
+        own(id,user,true);
+        var f=record(id);
+        if (local.enabled() || request==null || !request.oldExecutorDisconnected() || !"local".equals(f.authority))
+            throw conflict("Подтвердите отключение прежнего локального исполнителя от оборудования");
+        return changes.findById(request.change()).filter(c -> c.farmId==id && c.generation.equals(f.generation) &&
+                "cloud".equals(c.mode) && "pending".equals(c.status) && !c.applyAfter.isAfter(clock.instant())).map(c->c.requestedAt)
+                .orElseThrow(()->conflict("Сначала запланируйте возврат в облако"));
+    }
+    public Status recover(int id,AuthenticatedUser user,Recovery request) {
+        recoveryRequested(id,user,request);
+        var f=record(id);
+        for (var c : pendingRows(f)) c.status=c.id.equals(request.change()) ? "applied" : "superseded";
+        f.generation=UUID.randomUUID(); f.linkHash=null; f.checkpoint=null; f.authority="cloud";
+        f.mode="cloud"; f.revision++; f.acceptedChange=request.change();
+        return view(f);
+    }
+    public boolean mayRunScope(String scope, Integer id) {
+        if (!local.enabled() && !farms.existsByAuthorityNot("cloud")) return true;
+        if (id == null) return false;
+        if ("ROOM".equals(scope)) return mayRun(id);
+        if ("BOX".equals(scope)) return boxes.findById(id).map(b -> mayRun(b.getRoomId())).orElse(false);
+        return false;
+    }
+    private boolean canExecute(FarmExecutionEntity f) {
+        return (local.enabled() ? "local" : "cloud").equals(f.authority);
+    }
+    public void publish(String topic, Runnable action) {
+        if (topic == null || local.observeOnly() || paused() || !farms.lockTarget(topic).map(this::canExecute).orElse(!local.enabled()))
+            throw conflict("Команды этому оборудованию передаёт другой исполнитель");
+        action.run();
+    }
+    public void enroll(String topic,Runnable action) {
+        if (local.enabled() || !farms.lockTarget(topic).map(f -> "fenced".equals(f.authority)).orElse(false))
+            throw conflict("Сначала подготовьте передачу фермы на локальный сервер");
+        action.run();
+    }
+}

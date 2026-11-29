@@ -163,7 +163,7 @@ public class PahoMqttSubscriber implements MqttSubscriber, SmartLifecycle {
         @Override
         public void messageArrived(String topic, MqttMessage message) {
             byte[] payload = message != null ? message.getPayload() : new byte[0];
-            if (debugSettings.isDebug()) {
+            if (debugSettings.isDebug() && !MqttMessageLog.isEnrollment(topic,payload)) {
                 logger.info("MQTT DEBUG message topic={} payload={}", topic, new String(payload, StandardCharsets.UTF_8));
             }
             try {

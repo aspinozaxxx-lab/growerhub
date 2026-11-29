@@ -16,6 +16,7 @@ import { listOrEmpty, overviewFarms } from './farmModel';
 import { translateApp } from '../../locales/i18n';
 import './FarmZonesSettings.css';
 import FarmWeatherLocation from './FarmWeatherLocation';
+import FarmExecutionPanel from './FarmExecutionPanel';
 
 function FarmZonesSettings() {
   const [overview, setOverview] = useState(null);
@@ -240,6 +241,7 @@ function FarmZonesSettings() {
                 <FarmWeatherLocation key={`${farm.id}:${farm.weather_location?.latitude}:${farm.weather_location?.longitude}:${farm.weather_location?.label}`}
                   farm={farm} disabled={Boolean(busy)} onSave={(location) => runAction(`farm:${farm.id}:weather`,
                     () => updateFarmWeatherLocation(farm.id, location), translateApp('Место для прогноза сохранено'))} />
+                <FarmExecutionPanel farmId={farm.id} />
                 <div className="farm-zones-settings__greenhouses">
                   {listOrEmpty(farm.greenhouses).map((greenhouse) => {
                     const draft = greenhouseDrafts[greenhouse.id] || {
