@@ -13,6 +13,7 @@
   },
   "entries": [
     {"id":"local-growerhub-offline-operation","published_at":"2026-11-30","kind":"feature","article_id":"lokalnyy-growerhub-bez-interneta","preview_position":"50% 45%"},
+    {"id":"local-farm-offline-clock-check","published_at":"2026-11-30","kind":"article_update","article_id":"lokalnyy-growerhub-bez-interneta","text":"Grovika подключается к домашнему серверу после отключения света, даже если сбились часы. Прошивку можно обновить из карточки платы в локальном кабинете при доступном интернете. В руководстве описано, как при этом работают расписания и таймер насоса."},
     {"id":"local-farm-board-onboarding","published_at":"2026-11-30","kind":"article_update","article_id":"lokalnyy-growerhub-bez-interneta","text":"В руководстве показали вход на домашний сервер и подключение новой Grovika без интернета. В личном кабинете видно, какие платы уже готовы к резервному соединению после регистрации на сайте."},
     {"id":"local-node-client-connection","published_at":"2026-11-30","kind":"fix","text":"Исправили проверку обновлений и подключение домашнего сервера к сайту. Сервер подтверждает привязку фермы своим ключом. Повторный вход владельца для фонового обмена не требуется."},
     {"id":"grovika-ota-stack-recovery","published_at":"2026-11-29","kind":"fix","text":"Исправлена перезагрузка Grovika в начале обновления прошивки. Если плата со старой версией каждый раз перезапускается сразу после команды, ей потребуется однократное восстановление по USB. Следующие выпуски можно ставить из кабинета."},

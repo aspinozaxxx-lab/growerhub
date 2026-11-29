@@ -50,6 +50,12 @@ Open **Application updates** in the local farm settings and select **Check for u
 
 The server checks the release signature, file integrity and free space for a database copy. The dashboard will be briefly unavailable while the application restarts. The new version starts with a copy of the database. If startup checks fail, the server restores the previous version and its original database. If a watering session is active, you can retry the installation when it finishes. Grovika firmware has its own update control on the device card.
 
+## If the clocks reset during a power cut
+
+With the updated firmware, Grovika sends readings and accepts commands as soon as it finds its paired server on the same home subnet. Both local modes work even if the board and the server have lost the date. Your existing pairing profile still works. Older firmware could stay on “Waiting for accurate time” after power returned.
+
+A routine that turns a light on at 08:00 uses the home server’s clock. If it resets, correct the date and time zone on that server. A pump stop timer already running on Grovika measures elapsed seconds independently of the calendar. Cloud connections and HTTPS firmware downloads still require valid time.
+
 ## Recover from a home server failure
 
 In reliability mode, Grovika tries local MQTT first. With a suitable profile and working internet, it can reach the cloud if the local server stays unavailable. You can see its status and stop the pump on this fallback connection. Starting another watering session requires restoring the farm's control path.
@@ -60,4 +66,4 @@ In autonomous mode, recovery is a deliberate owner action. Disconnect the old se
 
 We blocked access to GrowerHub from the home server and its containers for 55 seconds while the real farm was running. We signed in to the local dashboard during the outage. Four Zigbee devices and Grovika sent fresh readings, the server evaluated ten routines, and Home Assistant remained accessible. After reconnecting, we checked both directions of settings exchange. A farm name changed on the home server appeared on the website. Restoring the original name on the website carried that change back to the home server.
 
-We separately switched into autonomous mode and back on an isolated copy of the farm with its own MQTT broker and a simulated controller. All 52 watering history entries and 3,056 unique rule execution keys survived. This let us check mode transitions and history without replaying old commands on the equipment.
+When we disconnected local MQTT in autonomous mode, the physical Grovika waited for its home server. In reliability mode the same test took it to the cloud, and it returned to the home server when the connection recovered. We tested owner recovery after a complete server loss separately on a copy of the farm.

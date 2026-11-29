@@ -68,16 +68,12 @@ def _get_head_date(git_root):
 
 # Funkciya schitaet kolichestvo kommitov za ukazannuyu datu, vklyuchaya HEAD.
 def _get_daily_commit_count(git_root, date_str):
-    args = [
-        "rev-list",
-        "--count",
-        f"--since={date_str} 00:00:00",
-        f"--until={date_str} 23:59:59",
-        "HEAD",
-        "--",
-        "firmware",
-    ]
-    return _run_git(args, git_root)
+    # %cs beret kalendarnuyu datu samogo kommita, nezavisimo ot chasovogo pojasa CI.
+    dates = subprocess.check_output(
+        ["git", "-C", git_root, "log", "--format=%cs", "HEAD", "--", "firmware"],
+        text=True,
+    ).splitlines()
+    return str(dates.count(date_str))
 
 # Funkciya sobiraet stroku versii v formate grovika-<date>-<N> ili fallback.
 def _build_version(project_dir):

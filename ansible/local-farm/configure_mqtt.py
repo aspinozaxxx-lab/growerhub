@@ -50,7 +50,7 @@ def certificates(directory, address):
     leaf, key = tls / "server.crt", tls / "server.key"
     names = ""
     if leaf.exists():
-        run("openssl", "verify", "-CAfile", str(ca), str(leaf))
+        run("openssl", "verify", "-no_check_time", "-CAfile", str(ca), str(leaf))
         if not key.is_file():
             raise ValueError("Восстановите ключ сертификата локального брокера")
         names = subprocess.check_output(["openssl", "x509", "-in", str(leaf), "-noout", "-ext", "subjectAltName"],
@@ -67,13 +67,13 @@ def certificates(directory, address):
             run("openssl","req","-new","-subj","/CN=broker","-key",str(signing_key),"-out",str(csr))
             run("openssl","x509","-req","-in",str(csr),"-CA",str(ca),"-CAkey",str(root_key),"-CAcreateserial",
                 "-days","825","-sha256","-extfile",str(ext),"-out",str(signed))
-            run("openssl","verify","-CAfile",str(ca),"-verify_ip",str(address),str(signed))
-            run("openssl","verify","-CAfile",str(ca),"-verify_hostname",str(address),str(signed))
+            run("openssl","verify","-no_check_time","-CAfile",str(ca),"-verify_ip",str(address),str(signed))
+            run("openssl","verify","-no_check_time","-CAfile",str(ca),"-verify_hostname",str(address),str(signed))
             if signing_key != key:
                 os.replace(signing_key, key)
             os.chmod(signed,0o644)
             os.replace(signed, leaf)
-    run("openssl","verify","-CAfile",str(ca),"-verify_ip",str(address),str(leaf))
+    run("openssl","verify","-no_check_time","-CAfile",str(ca),"-verify_ip",str(address),str(leaf))
     os.chmod(root_key,0o600)
     for public in (ca,leaf): os.chmod(public,0o644)
     os.chown(key,0,1883)
@@ -135,7 +135,7 @@ def main():
         old=clients.get("relay")
         if old and old["username"]!=user: parser.error("Установка уже настроена для другого координатора")
         clients["relay"]={"username":user,"password":old["password"] if old else secrets.token_urlsafe(32)}
-        relay={**clients["relay"],"host":"broker","port":8883,"client_id":user,"base_topic":"gh/z2m/"+user,"ca_file":"/local-ca.crt"}
+        relay={**clients["relay"],"host":"broker","port":1883,"client_id":user,"base_topic":"gh/z2m/"+user,"transport":"docker"}
         local={**original["local"],"client_id":"farm-local-"+user}
         config={"v":1,"forward_commands":env.get("LOCAL_OBSERVE_ONLY","true").lower()=="false","local":local,"cloud":relay}
         if env.get("LOCAL_GATE_GENERATION"):

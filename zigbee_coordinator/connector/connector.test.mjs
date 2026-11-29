@@ -37,6 +37,18 @@ function setup(overrides = {}) {
   return { ...connector, options, logs };
 }
 
+test('only the local Compose broker uses the private listener', () => {
+  const cloud = { ...config.cloud, host: 'broker', port: 1883, transport: 'docker' };
+  assert.equal(setup({ cloud }).options[0].protocol, 'mqtt');
+  assert.equal(setup().options[0].protocol, 'mqtts');
+  assert.equal(setup().options[0].rejectUnauthorized, true);
+  for (const change of [{host: 'growerhub.ru'}, {port: 8883}, {ca_file: '/local-ca.crt'}, {transport: 'mqtt'}]) {
+    assert.throws(() => validateConfig({ ...config, cloud: { ...cloud, ...change } }), /invalid_docker_broker/);
+  }
+  assert.throws(() => validateConfig({ ...config, cloud, authority: { side: 'cloud',
+    file: '/run/farm-authority/owner.json', generation: '00000000-0000-0000-0000-000000000001' } }), /invalid_docker_broker/);
+});
+
 test('full names, reserved routes and ambiguity fail closed', () => {
   const routes = inventoryRoutes([...inventory, { friendly_name: 'garden' }, { friendly_name: 'garden/availability' },
     { friendly_name: 'duplicate' }, { friendly_name: 'duplicate' }, { friendly_name: 'bridge/state' }, { friendly_name: 'invalid/+' }]);

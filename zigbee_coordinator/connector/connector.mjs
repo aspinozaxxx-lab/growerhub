@@ -98,6 +98,9 @@ export function validateConfig(config) {
   if (config.authority !== undefined && (!['cloud','local'].includes(config.authority?.side) ||
       config.authority.file !== '/run/farm-authority/owner.json' ||
       !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(config.authority.generation))) throw new Error('invalid_authority');
+  if (config.cloud.transport !== undefined && (config.cloud.transport !== 'docker' ||
+      config.cloud.host !== 'broker' || config.cloud.port !== 1883 || config.cloud.ca_file !== undefined ||
+      config.authority?.side === 'cloud')) throw new Error('invalid_docker_broker');
   if (config.local.client_id !== undefined && !/^[A-Za-z0-9_-]{1,120}$/u.test(config.local.client_id)) throw new Error('invalid_local_client');
   const limits = { max_message_bytes: 1048576, reconnect_ms: 5000, connect_timeout_ms: 30000, keepalive_seconds: 30, ...config.limits };
   for (const value of Object.values(limits)) {
@@ -122,8 +125,11 @@ export function startConnector(configuration, { connect = mqtt.connect, log = (c
     reconnectPeriod: config.limits.reconnect_ms, connectTimeout: config.limits.connect_timeout_ms,
     keepalive: config.limits.keepalive_seconds,
   });
-  const cloud = connect({ ...options(config.cloud, config.cloud.client_id), protocol: 'mqtts', protocolVersion: 5, rejectUnauthorized: true,
+  const transport = config.cloud.transport === 'docker' ? { protocol: 'mqtt' } : {
+    protocol: 'mqtts', rejectUnauthorized: true,
     ...(config.cloud.ca_file ? { ca: readFileSync(config.cloud.ca_file) } : {}),
+  };
+  const cloud = connect({ ...options(config.cloud, config.cloud.client_id), ...transport, protocolVersion: 5,
     will: { topic: `${config.cloud.base_topic}/bridge/relay/bridge/state`,
       payload: envelope('{"state":"offline"}', false), qos: 0, retain: true },
   });

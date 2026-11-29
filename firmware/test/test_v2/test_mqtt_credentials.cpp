@@ -83,12 +83,16 @@ void test_local_broker_separates_autonomy_fallback_and_manual_recovery() {
   Services::MqttService restarted;
   restarted.Init(ctx);
   TEST_ASSERT_EQUAL_STRING("192.168.0.81", restarted.GetHost());
+  restarted.SetWifiReady(true);
+  TEST_ASSERT_EQUAL_STRING("CONNECTING", restarted.GetStatusName());
   Services::BrokerSelection selection;
   selection.SetMode(restarted.GetBrokerMode());
   for (int i = 0; i < 10; ++i) selection.LocalAttemptFailed(true);
   TEST_ASSERT_TRUE(selection.UsesLocal());
   TEST_ASSERT_FALSE(selection.IsCloudFallback());
   TEST_ASSERT_TRUE(restarted.SelectBrokerMode(BrokerMode::kReliable));
+  restarted.SetWifiReady(true);
+  TEST_ASSERT_EQUAL_STRING("CONNECTING", restarted.GetStatusName());
   selection.SetMode(restarted.GetBrokerMode());
   for (int i = 0; i < 3; ++i) selection.LocalAttemptFailed(true);
   TEST_ASSERT_TRUE(selection.IsCloudFallback());
@@ -101,6 +105,8 @@ void test_local_broker_separates_autonomy_fallback_and_manual_recovery() {
   restarted.Init(ctx);
   TEST_ASSERT_TRUE(restarted.IsConfiguredForTests());
   TEST_ASSERT_EQUAL_STRING("growerhub.ru", restarted.GetHost());
+  restarted.SetWifiReady(true);
+  TEST_ASSERT_EQUAL_STRING("WAITING_TIME", restarted.GetStatusName());
   CleanupMqttStorage();
 }
 

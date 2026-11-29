@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 import ru.growerhub.backend.common.contract.DomainException;
 import ru.growerhub.backend.common.config.ServerSettings;
+import ru.growerhub.backend.common.config.LocalFarmSettings;
 import ru.growerhub.backend.common.config.FirmwareSettings;
 import ru.growerhub.backend.device.DeviceFacade;
 import ru.growerhub.backend.device.contract.DeviceFirmwareStatus;
@@ -26,7 +27,7 @@ import ru.growerhub.backend.firmware.contract.FirmwareUpdateGateway;
 public class FirmwareFacade {
     private final FirmwareStorage firmwareStorage;
     private final FirmwareSettings firmwareSettings;
-    private final ServerSettings serverSettings;
+    private final String downloadBaseUrl;
     private final FirmwareUpdateGateway updateGateway;
     private final DeviceFacade deviceFacade;
 
@@ -34,12 +35,13 @@ public class FirmwareFacade {
             FirmwareStorage firmwareStorage,
             FirmwareSettings firmwareSettings,
             ServerSettings serverSettings,
+            LocalFarmSettings installation,
             FirmwareUpdateGateway updateGateway,
             DeviceFacade deviceFacade
     ) {
         this.firmwareStorage = firmwareStorage;
         this.firmwareSettings = firmwareSettings;
-        this.serverSettings = serverSettings;
+        this.downloadBaseUrl = installation.enabled() ? firmwareSettings.getDownloadBaseUrl() : serverSettings.getPublicBaseUrl();
         this.updateGateway = updateGateway;
         this.deviceFacade = deviceFacade;
     }
@@ -177,7 +179,7 @@ public class FirmwareFacade {
             String version,
             FirmwareHardwareProfile hardwareProfile
     ) {
-        String baseUrl = serverSettings.getPublicBaseUrl();
+        String baseUrl = downloadBaseUrl;
         if (baseUrl == null || baseUrl.isBlank()) {
             throw new DomainException("internal_error", "public firmware URL is not configured");
         }
