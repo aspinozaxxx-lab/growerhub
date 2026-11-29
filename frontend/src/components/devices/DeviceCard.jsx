@@ -11,6 +11,8 @@ import WateringInProgressBanner from '../watering/WateringInProgressBanner';
 import usePumpWateringStatus from '../../features/watering/usePumpWateringStatus';
 import './DeviceCard.css';
 import { translateApp } from '../../locales/i18n';
+import { deviceBrokerProfile } from '../../api/devices';
+import { isLocalInstallation } from '../../utils/localInstallation';
 
 const SENSOR_KIND_MAP = {
   SOIL_MOISTURE: 'soil_moisture',
@@ -171,6 +173,58 @@ function FirmwarePanel({ device, firmwareStatus, isUpdating, onUpdate }) {
   );
 }
 
+function BrokerProfilePanel({ deviceId }) {
+  const local = isLocalInstallation();
+  const [mode, setMode] = React.useState('autonomous');
+  const [busy, setBusy] = React.useState(false);
+  const [message, setMessage] = React.useState('');
+  const perform = async (file) => {
+    setBusy(true);
+    setMessage('');
+    try {
+      if (local) {
+        await deviceBrokerProfile(deviceId, '/prepare', { mode });
+        for (let attempt = 0; attempt < 15; attempt++) {
+          let profile;
+          try { profile = await deviceBrokerProfile(deviceId); }
+          catch (error) { if (error.status !== 404) throw error; }
+          if (profile?.mode === mode) {
+            const url = URL.createObjectURL(new Blob([JSON.stringify(profile)], { type:'application/json' }));
+            const a = document.createElement('a');
+            a.href = url; a.download = deviceId + '.json'; a.click();
+            window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+            setMessage(translateApp('Откройте страницу владельца Grovika и загрузите скачанный файл.'));
+            return;
+          }
+          await new Promise(resolve => window.setTimeout(resolve, 1000));
+        }
+        throw new Error(translateApp('Профиль ещё готовится. Попробуйте скачать его снова.'));
+      }
+      if (file.size > 4608) throw new Error(translateApp('Проверьте файл профиля этой платы'));
+      const profile = JSON.parse(await file.text());
+      if (profile.device_id !== deviceId) throw new Error(translateApp('Проверьте файл профиля этой платы'));
+      await deviceBrokerProfile(deviceId, '', profile);
+      setMessage(translateApp('Профиль отправлен. Подключение подтвердится после сообщения платы.'));
+    } catch (error) { setMessage(error.message); }
+    finally { setBusy(false); }
+  };
+  return <details className="device-card__firmware">
+    <summary>{translateApp('Подключение к локальному серверу')}</summary>
+    {local ? <>
+      <label>{translateApp('Режим работы')} <select value={mode} onChange={e => setMode(e.target.value)} disabled={busy}>
+        <option value="autonomous">{translateApp('Автономная работа')}</option>
+        <option value="reliability">{translateApp('Повышение надёжности')}</option>
+      </select></label>
+      <Button type="button" disabled={busy} onClick={() => perform()}>{translateApp('Скачать профиль платы')}</Button>
+    </> : <label>{translateApp('Отправить на Grovika профиль, полученный с локального сервера')}
+      <input type="file" accept=".json,application/json" disabled={busy} onChange={e => {
+        const file=e.target.files?.[0]; e.target.value=''; if (file) perform(file);
+      }}/>
+    </label>}
+    {message && <p role="status">{message}</p>}
+  </details>;
+}
+
 function DeviceCard({
   device,
   assignments = [],
@@ -272,6 +326,7 @@ function DeviceCard({
           <div className="device-card__info">
             <FirmwarePanel device={device} firmwareStatus={firmwareStatus}
               isUpdating={isFirmwareUpdating} onUpdate={onFirmwareUpdate} />
+            {/^GROVIKA_[0-9A-F]{6}$/.test(device.device_id) && <BrokerProfilePanel deviceId={device.device_id}/>}
           </div>
         </div>
       </details>

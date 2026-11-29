@@ -1,0 +1,10 @@
+[Unit]
+Description=Verify and install a signed GrowerHub application release
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/growerhub-local
+ExecStart=/usr/bin/python3 /opt/growerhub-local/update_application.py
+UMask=0077
+TimeoutStartSec=12min

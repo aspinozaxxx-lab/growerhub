@@ -1,3 +1,32 @@
+deployment:
+  local:
+    # Sluge perenosa dostupen tolko snimok privyazannoj fermy.
+    snapshot-script: /usr/local/lib/growerhub-local/observation.py
+    snapshot-directory: /var/lib/growerhub-farm-transfer
+    # Profil kazhdoj platy dostupen tolko ejo lokalnomu vladelcu.
+    profiles-directory: /run/growerhub/profiles
+    # Doverennye vypuski na oblachnom ser vere.
+    releases-directory: /var/lib/growerhub-local-releases
+    # Ochered kommand i poslednij status lokalnoj sluzhby obnovlenij.
+    updater-directory: /run/growerhub/updater
+    # Fajl blokiruet fizicheskie komandy vo vremya proverki novogo vypuska.
+    update-barrier: /run/growerhub/updater/state/paused
+    # Marshrut dlya issledovannogo oblachnogo uzla.
+    gateway: ${LOCAL_EXCHANGE_URL:http://exchange}
+    # Interval mezhdu obrabotkoj lokalnyh reshenij.
+    exchange-period: PT10S
+    # Predel odnogo zaprosa k oblaku.
+    exchange-timeout: PT4S
+    # Otdelnyj lokalnyj backend s sobstvennoj bazoj i uchetnymi dannymi.
+    enabled: ${DEPLOYMENT_LOCAL_ENABLED:false}
+    # Tenevaya ustanovka prinimaet dannye bez zapuska raspisanij.
+    observe-only: ${DEPLOYMENT_LOCAL_OBSERVE_ONLY:false}
+    owner:
+      # Uchetnaya zapis pervogo lokalnogo administratora.
+      email: ${DEPLOYMENT_LOCAL_OWNER_EMAIL:}
+      # Parol primenyaetsya tolko k pustoj baze pri pervom zapuske.
+      password: ${DEPLOYMENT_LOCAL_OWNER_PASSWORD:}
+
 ack:
   # TTL dlya ack (sek).
   ttlSeconds: 180

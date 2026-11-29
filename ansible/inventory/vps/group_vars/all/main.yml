@@ -139,7 +139,7 @@ java_backend_systemd_extra_directives:
   - "PrivateTmp=true"
   - "ProtectHome=true"
   - "ProtectSystem=strict"
-  - "ReadWritePaths={{ java_backend_firmware_dir }}"
+  - "ReadWritePaths={{ java_backend_firmware_dir }} /var/lib/growerhub-farm-transfer"
 java_backend_env_dir_mode: "0750"
 java_backend_manage_deploy_sudoers: false
 java_backend_remove_legacy_docker: false

@@ -1,0 +1,10 @@
+[Unit]
+Description=Transfer a linked GrowerHub farm to its local executor
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/growerhub-local
+ExecStart=/usr/bin/python3 /opt/growerhub-local/transfer_farm.py
+UMask=0077
+TimeoutStartSec=12min

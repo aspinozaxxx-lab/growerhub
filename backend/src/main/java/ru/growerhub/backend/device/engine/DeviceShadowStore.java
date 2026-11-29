@@ -287,7 +287,7 @@ public class DeviceShadowStore {
                 next.soil(),
                 next.light(),
                 next.pump(),
-                next.scenarios()
+                next.scenarios(), next.brokerMode(), next.brokerRoute(), next.brokerPolicyRevision()
         );
     }
 

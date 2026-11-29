@@ -1,0 +1,9 @@
+[Unit]
+Description=GrowerHub local device enrollment requests
+
+[Path]
+DirectoryNotEmpty=/opt/growerhub-local/broker/requests
+Unit=growerhub-local-profiles.service
+
+[Install]
+WantedBy=multi-user.target

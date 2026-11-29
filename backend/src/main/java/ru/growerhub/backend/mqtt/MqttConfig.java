@@ -28,9 +28,9 @@ public class MqttConfig {
             ObjectMapper objectMapper,
             MqttMessageLog messageLog,
             @Lazy DeviceFacade deviceFacade,
-            @Lazy ZigbeeFacade zigbeeFacade
+            @Lazy ZigbeeFacade zigbeeFacade, @Lazy ru.growerhub.backend.automation.AutomationFacade automation
     ) {
-        return new PahoMqttPublisher(settings, debugSettings, objectMapper, messageLog, deviceFacade, zigbeeFacade);
+        return new PahoMqttPublisher(settings, debugSettings, objectMapper, messageLog, deviceFacade, zigbeeFacade, automation);
     }
 
     @Bean

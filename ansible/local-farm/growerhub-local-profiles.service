@@ -1,0 +1,10 @@
+[Unit]
+Description=Prepare personal MQTT profiles for registered local devices
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/growerhub-local
+ExecStart=/usr/bin/python3 /opt/growerhub-local/configure_mqtt.py --requests
+TimeoutStartSec=90
+UMask=0077

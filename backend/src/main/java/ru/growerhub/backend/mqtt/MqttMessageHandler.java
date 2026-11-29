@@ -399,7 +399,7 @@ public class MqttMessageHandler {
                 soil,
                 light,
                 pump,
-                scenarios
+                scenarios, state.brokerMode(), state.brokerRoute(), state.brokerPolicyRevision()
         );
     }
 }

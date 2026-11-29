@@ -21,6 +21,11 @@ async function requestJson(url, init = {}) {
 }
 
 export const fetchOnboardingStatus = () => requestJson('/api/onboarding/status');
+export const localFarmTransfer = code => code === undefined ? requestJson('/api/automation/local/transfer')
+  : requestJson('/api/automation/local/connect',{ method:'POST',body:JSON.stringify({code}) });
+export const prepareStandaloneFarm = () => requestJson('/api/automation/local/standalone',{ method:'POST' });
+export const farmExecutionRequest = (farmId, path = '', method = 'GET', body) =>
+  requestJson(`/api/automation/farms/${farmId}/execution${path}`, { method, body: body === undefined ? undefined : JSON.stringify(body) });
 
 export const completeOnboarding = () => requestJson('/api/onboarding/complete', { method: 'POST' });
 

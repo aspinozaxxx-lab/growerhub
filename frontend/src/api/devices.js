@@ -2,6 +2,20 @@
 import { apiFetch, readApiErrorMessage } from './client';
 import { translateApp } from '../locales/i18n';
 
+export async function deviceBrokerProfile(deviceId, operation = '', body) {
+  const response = await apiFetch(`/api/device/${encodeURIComponent(deviceId)}/local-profile${operation}`, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const error = new Error(await readApiErrorMessage(response, 'Не удалось получить профиль платы'));
+    error.status = response.status;
+    throw error;
+  }
+  if (body === undefined) return response.json();
+}
+
 export async function fetchMyDevices(token) {
   void token;
   const response = await apiFetch('/api/devices/my');

@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch for owner requests to transfer a GrowerHub farm
+
+[Path]
+PathExists=/opt/growerhub-local/updates/requests/transfer
+Unit=growerhub-local-transfer.service
+
+[Install]
+WantedBy=multi-user.target

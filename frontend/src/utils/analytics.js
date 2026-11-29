@@ -1,3 +1,4 @@
+import { isLocalInstallation } from './localInstallation';
 import {
   GOOGLE_ANALYTICS_ID,
   METRIKA_ID,
@@ -88,7 +89,7 @@ const initGoogleAnalytics = () => {
 
 export const initAnalytics = ({ enabled = typeof window !== 'undefined'
   && !['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname) } = {}) => {
-  if (!enabled || isInternalVisit()) return;
+  if (isLocalInstallation() || !enabled || isInternalVisit()) return;
   initMetrika();
   initGoogleAnalytics();
 };

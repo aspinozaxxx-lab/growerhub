@@ -282,7 +282,7 @@ class DemoFarmIntegrationTest extends IntegrationTestBase {
                 .isInstanceOfSatisfying(DomainException.class, error -> assertThat(error.getCode()).isEqualTo("forbidden"));
         assertThatThrownBy(() -> deviceFacade.provisionMqttDevice(simulated.getDeviceId(), false)).isInstanceOf(DomainException.class);
         assertThatThrownBy(() -> deviceFacade.handleState(simulated.getDeviceId(), null, LocalDateTime.now(ZoneOffset.UTC))).isInstanceOf(DomainException.class);
-        var finalTransport = new PahoMqttPublisher(mqttSettings, debugSettings, mapper, messageLog, deviceFacade, zigbee);
+        var finalTransport = new PahoMqttPublisher(mqttSettings, debugSettings, mapper, messageLog, deviceFacade, zigbee, automation);
         assertThatThrownBy(() -> finalTransport.publishCmd(simulated.getDeviceId(), Map.of("cmd", "reboot"))).isInstanceOf(DomainException.class);
         var coordinator = zigbee.getSimulationCoordinator(space.dataUserId);
         assertThatThrownBy(() -> finalTransport.publishJson(coordinator.baseTopic() + "/switch/set", Map.of("state", "ON"), 1, false)).isInstanceOf(DomainException.class);

@@ -12,6 +12,7 @@
     "article_update": "Обновление статьи"
   },
   "entries": [
+    {"id":"local-growerhub-offline-operation","published_at":"2026-11-30","kind":"feature","article_id":"lokalnyy-growerhub-bez-interneta","preview_position":"50% 45%"},
     {"id":"grovika-ota-stack-recovery","published_at":"2026-11-29","kind":"fix","text":"Исправлена перезагрузка Grovika в начале обновления прошивки. Если плата со старой версией каждый раз перезапускается сразу после команды, ей потребуется однократное восстановление по USB. Следующие выпуски можно ставить из кабинета."},
     {"id":"shared-airflow-and-assistant-role-assignment","published_at":"2026-11-29","kind":"feature","article_id":"odna-rozetka-dva-scenariya-obduva","preview_position":"50% 50%"},
     {"id":"grovika-local-broker-recovery","published_at":"2026-11-29","kind":"feature","article_id":"grovika-lokalnyy-server-i-vozvrat-v-oblako","preview_position":"50% 50%"},

@@ -548,6 +548,14 @@ public class ZigbeeFacade {
         requireSelfService(user);
         return toCoordinatorSummary(findOwnedCoordinator(user, coordinatorPublicId));
     }
+    @Transactional(readOnly=true)
+    public boolean confirmedRecoveryConnection(AuthenticatedUser user,UUID publicId,java.time.LocalDateTime requested) {
+        var summary=getCoordinator(user,publicId);
+        var row=coordinatorRepository.findByPublicIdAndUserIdAndArchivedAtIsNull(publicId,user.id()).orElseThrow();
+        return row.getCredentialIssuedAt()!=null && row.getCredentialIssuedAt().isAfter(requested) &&
+                summary.lastSeenAt()!=null && summary.lastSeenAt().isAfter(row.getCredentialIssuedAt()) &&
+                "ONLINE".equals(String.valueOf(summary.status()));
+    }
 
     @Transactional(readOnly = true)
     public List<ZigbeeOwnedDeviceData> getDevicesForUser(AuthenticatedUser user) {

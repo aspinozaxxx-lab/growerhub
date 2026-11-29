@@ -1,0 +1,124 @@
+name: growerhub-local
+services:
+  db:
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: growerhub
+      POSTGRES_USER: growerhub
+      POSTGRES_PASSWORD: ${LOCAL_DB_PASSWORD:?}
+    volumes:
+      - database:/var/lib/postgresql/data
+    networks: [farm]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U growerhub -d growerhub"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: &logging
+      driver: local
+      options:
+        max-size: 5m
+        max-file: "3"
+  backend:
+    image: ${JAVA_IMAGE:-eclipse-temurin:21-jre}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["java", "-XX:MaxRAMPercentage=65", "-Duser.timezone=UTC", "-jar", "/app/app.jar"]
+    working_dir: /app
+    mem_limit: 1536m
+    user: "65534:65534"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=128m
+    volumes:
+      - ${LOCAL_APP_JAR:-./app.jar}:/app/app.jar:ro
+      - ./broker/profiles:/run/growerhub/profiles:ro
+      - ./broker/requests:/run/growerhub/requests
+      - ./updates/state:/run/growerhub/updater/state:ro
+      - ./updates/requests:/run/growerhub/updater/requests
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/${LOCAL_DATABASE_NAME:-growerhub}
+      SPRING_DATASOURCE_USERNAME: growerhub
+      SPRING_AUTOCONFIGURE_EXCLUDE: org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration
+      SPRING_DATASOURCE_PASSWORD: ${LOCAL_DB_PASSWORD:?}
+      SECRET_KEY: ${LOCAL_SIGNING_KEY:?}
+      SERVER_PORT: "8080"
+      SERVER_PUBLICBASEURL: ${LOCAL_PUBLIC_URL:?}
+      REFRESH_TOKEN_COOKIE_SECURE: "true"
+      DEPLOYMENT_LOCAL_ENABLED: "true"
+      LOCAL_EXCHANGE_URL: http://exchange:8080
+      DEPLOYMENT_LOCAL_OBSERVE_ONLY: ${LOCAL_OBSERVE_ONLY:-true}
+      DEPLOYMENT_LOCAL_OWNER_EMAIL: ${LOCAL_OWNER_EMAIL:?}
+      DEPLOYMENT_LOCAL_OWNER_PASSWORD: ${LOCAL_OWNER_PASSWORD:?}
+      MQTT_HOST: ${LOCAL_MQTT_HOST:-}
+      MQTT_PORT: ${LOCAL_MQTT_PORT:-1883}
+      MQTT_USERNAME: ${LOCAL_MQTT_USER:-}
+      MQTT_PASSWORD: ${LOCAL_MQTT_PASSWORD:-}
+      SELF_SERVICE_ENABLED: "true"
+      PUSHOK_ENABLED: "false"
+      TELEGRAM_ENABLED: "false"
+      DEMO_ENABLED: "false"
+      ASSISTANT_ENABLED: "false"
+      FIRMWARE_BINARIESDIR: /tmp/firmware
+    networks: [farm]
+    logging: *logging
+  web:
+    image: ${NGINX_IMAGE:-nginx:stable-alpine}
+    restart: unless-stopped
+    depends_on: [backend]
+    ports:
+      - "${LOCAL_LAN_IP:?}:${LOCAL_HTTPS_PORT:-8443}:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${LOCAL_WEB_DIR:-./web}:/usr/share/nginx/html:ro
+      - ${LOCAL_TLS_CERT:?}:/etc/nginx/tls/server.crt:ro
+      - ${LOCAL_TLS_KEY:?}:/etc/nginx/tls/server.key:ro
+    networks: [farm, ingress]
+    logging: *logging
+  broker:
+    profiles: [mqtt]
+    image: ${MOSQUITTO_IMAGE:-eclipse-mosquitto:2}
+    restart: unless-stopped
+    command: ["mosquitto", "-c", "/mosquitto/config/mosquitto.conf"]
+    ports:
+      - "${LOCAL_LAN_IP:?}:8883:8883"
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./broker/access:/config/access:ro
+      - ./broker/tls:/config/tls:ro
+      - broker-data:/mosquitto/data
+    networks: [farm, ingress]
+    logging: *logging
+  exchange:
+    profiles: [linked]
+    image: ${NGINX_IMAGE:-nginx:stable-alpine}
+    restart: unless-stopped
+    volumes:
+      - ./exchange.conf:/etc/nginx/conf.d/default.conf:ro
+    networks: [farm, ingress]
+    logging: *logging
+  relay:
+    profiles: [zigbee]
+    image: ${CONNECTOR_IMAGE:-growerhub-zigbee-connector:0.2.5}
+    restart: unless-stopped
+    depends_on: [broker]
+    volumes:
+      - ./broker/connector.json:/app/connector.json:ro
+      - ./connector.mjs:${LOCAL_CONNECTOR_CODE_PATH:-/app/connector.mjs}:ro
+      - ./broker/tls/ca.crt:/local-ca.crt:ro
+      - ${LOCAL_AUTHORITY_DIR:-./broker/authority}:/run/farm-authority:ro
+    networks: [farm, zigbee]
+    logging: *logging
+networks:
+  farm:
+    internal: true
+  ingress: {}
+  zigbee:
+    external: true
+    name: ${LOCAL_ZIGBEE_NETWORK:-smarthome_default}
+volumes:
+  database: {}
+  broker-data: {}

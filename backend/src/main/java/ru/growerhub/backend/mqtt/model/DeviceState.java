@@ -15,7 +15,10 @@ public record DeviceState(
         @JsonProperty("soil") SoilState soil,
         @JsonProperty("light") RelayState light,
         @JsonProperty("pump") RelayState pump,
-        @JsonProperty("scenarios") ScenariosState scenarios
+        @JsonProperty("scenarios") ScenariosState scenarios,
+        @JsonProperty("broker_mode") String brokerMode,
+        @JsonProperty("broker_route") String brokerRoute,
+        @JsonProperty("broker_policy_revision") Long brokerPolicyRevision
 ) {
     // Payload dlya bloka vozduha (DHT22).
     public record AirState(

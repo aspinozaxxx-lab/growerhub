@@ -28,6 +28,7 @@ public class ControlService {
     private final AutomationActionLogRepository actionLogs;
     private final AutomationResourceBindingRepository bindings;
     private final ControlSettings settings;
+    private final FarmExecutionService execution;
     private final UserFacade users;
     private final ZigbeeFacade zigbee;
     private final ObjectProvider<AutomationFacade> automation;
@@ -38,11 +39,12 @@ public class ControlService {
             AutomationScenarioConfigRepository configs, AutomationScenarioStateRepository scenarioStates,
             RuleRepository rules, AutomationActionLogRepository actionLogs, AutomationResourceBindingRepository bindings,
             ControlSettings settings, UserFacade users, ZigbeeFacade zigbee,
-            ObjectProvider<AutomationFacade> automation, ObjectMapper json, Clock clock) {
+            ObjectProvider<AutomationFacade> automation, ObjectMapper json, Clock clock, FarmExecutionService execution) {
         this.demands = demands; this.channels = channels; this.configs = configs; this.scenarioStates = scenarioStates;
         this.rules = rules; this.actionLogs = actionLogs; this.bindings = bindings;
         this.settings = settings; this.users = users; this.zigbee = zigbee;
         this.automation = automation; this.json = json; this.clock = clock;
+        this.execution = execution;
     }
     private record Snapshot(Map<Integer, ResourceBinding> resources, Map<Integer, Boolean> enabled) {}
     private static final Set<String> LIVE = Set.of("pending", "active", "blocked");
@@ -57,6 +59,10 @@ public class ControlService {
                 .sorted(Comparator.comparing(ResourceBinding::id)).map(r -> status(r, user, warnings.get(r.id()), sources.getOrDefault(r.id(), List.of()))).toList();
     }
     public Status get(Integer resourceId, AuthenticatedUser user) { return status(resource(resourceId, user), user); }
+    public boolean awaitingHardware(AuthenticatedUser user, Set<Integer> resources) {
+        return channels.findByUserId(user.id()).stream().anyMatch(c -> resources.contains(c.resourceId)
+                && Set.of("dispatching","awaiting").contains(c.status));
+    }
     public Status savePolicy(Integer resourceId, Policy request, AuthenticatedUser user) {
         lock(user); var r = resource(resourceId, user); var before = policy(r);
         if (request == null || request.revision() != before.revision() || !Objects.equals(request.bindingToken(), before.bindingToken())) throw conflict();
@@ -68,6 +74,7 @@ public class ControlService {
         row.setConfigJson(write(new Policy(before.revision() + 1, binding(r), request.baseline(), request.emergency())));
         configs.saveAndFlush(row); reconcile(user); return status(r, user);
     }
+    Policy settingsPolicy(ResourceBinding binding) { return switchChannel(binding) ? policy(binding) : null; }
     private Policy policy(ResourceBinding r) {
         var row = configs.findByScopeTypeAndScopeIdAndScenarioType("RESOURCE", r.id(), "CONTROL_POLICY").orElse(null);
         if (row != null) try {
@@ -194,7 +201,7 @@ public class ControlService {
     private void reconcile(AuthenticatedUser user) {
         var snapshot = snapshot(user);
         var warnings = automation.getObject().controlInputWarnings(user);
-        for (var r : snapshot.resources.values()) if (switchChannel(r)) {
+        for (var r : snapshot.resources.values()) if (switchChannel(r) && execution.mayRunScope(r.scopeType(), r.scopeId())) {
             boolean enabled = snapshot.enabled.getOrDefault(r.id(), false);
             var policy = policy(r); String warning = enabled ? warnings.get(r.id()) : null;
             persistent(r, user, warning == null ? "baseline" : "emergency", r.id().toString(), "policy:" + target(r),
@@ -206,6 +213,7 @@ public class ControlService {
         var all = demands.currentForOwner(user.id(), LIVE);
         for (var d : all) {
             var r = snapshot.resources.get(d.resourceId);
+            if (r!=null && !execution.mayRunScope(r.scopeType(),r.scopeId())) continue;
             // Arenda ogranichena dlya otkata staroj versii; novyj worker vosstanavlivaet yavnuju cel iz BD.
             if ("rule".equals(d.sourceType) && "baseline".equals(d.kind) && r != null && switchChannel(r)
                     && Objects.equals(d.bindingFingerprint, binding(r)) && snapshot.enabled.getOrDefault(r.id(), false) && sourceValid(d))
@@ -221,6 +229,7 @@ public class ControlService {
         snapshot.resources.values().stream().filter(this::switchChannel).forEach(r -> targets.put(target(r), r));
         for (var entry : targets.entrySet()) {
             var r = entry.getValue();
+            if (!execution.mayRunScope(r.scopeType(),r.scopeId())) continue;
             var live = all.stream().filter(d -> current(d) && entry.getKey().equals(d.targetKey)).sorted(ORDER).toList();
             var channel = channels.findByUserIdAndTargetKey(user.id(), entry.getKey()).orElse(null);
             if (live.isEmpty()) { if (channel != null && !"error".equals(channel.status)) idle(channel); continue; }
@@ -293,8 +302,11 @@ public class ControlService {
     }
     public Step claim(Integer owner) {
         var user = principal(owner); if (user == null) return null; lock(user); reconcile(user);
+        var resources = snapshot(user).resources;
         for (var channel : channels.findByUserId(owner).stream().sorted(Comparator.comparing(c -> c.targetKey)).toList()) {
             if (!"pending".equals(channel.status)) continue;
+            var bound = resources.get(channel.resourceId);
+            if (bound == null || !execution.mayRunScope(bound.scopeType(), bound.scopeId())) continue;
             var d = demands.findById(channel.winnerId).orElse(null);
             if (d == null || !LIVE.contains(d.status)) continue;
             channel.status = "dispatching"; channel.dispatchAt = now(); channel.ackDeadlineAt = now().plusSeconds(settings.ackSeconds());
