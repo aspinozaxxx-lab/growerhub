@@ -11,6 +11,9 @@
 #include <Arduino.h>
 #include <esp_system.h>
 
+// Zapas steka dlya proverki sertifikata HTTPS na oboih profilyah ESP32.
+SET_LOOP_TASK_STACK_SIZE(16 * 1024);
+
 static Core::AppRuntime runtime;
 
 void setup() {

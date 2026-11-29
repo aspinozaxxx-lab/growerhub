@@ -8,6 +8,7 @@
 #include "modules/OtaModule.h"
 
 #include <cstring>
+#include <cstdio>
 
 #include "core/Context.h"
 #include "modules/ActuatorModule.h"
@@ -57,6 +58,10 @@ void OtaModule::OnEvent(Core::Context& ctx, const Core::Event& event) {
 
 void OtaModule::OnTick(Core::Context& ctx, uint32_t now_ms) {
   (void)ctx;
+  if (pending_result_ == PendingResult::kQueued) {
+    InstallQueued(now_ms);
+    return;
+  }
   if (pending_result_ == PendingResult::kFailure) {
     if (mqtt_ && mqtt_->IsConnected()
         && SendAck(
@@ -109,7 +114,9 @@ void OtaModule::MarkPending(uint32_t now_ms) {
 
 bool OtaModule::StartUpdate(const char* url, const char* version, const char* sha256,
                             const char* correlation_id) {
-  if (!installer_ || !version || !correlation_id || correlation_id[0] == '\0') {
+  if (!installer_ || !url || !sha256 || !version || !correlation_id || !*correlation_id ||
+      std::strlen(url) >= sizeof(pending_url_) || std::strlen(sha256) != sizeof(pending_sha_) - 1 ||
+      std::strlen(version) >= sizeof(pending_version_) || std::strlen(correlation_id) >= sizeof(pending_correlation_id_)) {
     return false;
   }
   if (pending_result_ != PendingResult::kNone) {
@@ -131,25 +138,37 @@ bool OtaModule::StartUpdate(const char* url, const char* version, const char* sh
   if (!SendAck(correlation_id, "accepted", "downloading", version, nullptr)) {
     return false;
   }
-  mqtt_->DisconnectForOta();
-  const Services::OtaInstallResult result = installer_->Install(url, sha256);
-  uint32_t now_ms = 0;
+  // K sleduyushchemu tiku stek MQTT i bufer razbora komandy osvobozhdeny.
+  std::strcpy(pending_url_, url);
+  std::strcpy(pending_sha_, sha256);
+  std::strcpy(pending_version_, version);
+  std::strcpy(pending_correlation_id_, correlation_id);
+  pending_result_ = PendingResult::kQueued;
+  return true;
+}
+
+void OtaModule::InstallQueued(uint32_t now_ms) {
+  const char* failure = nullptr;
+  if (actuator_ && actuator_->IsPumpRunning()) {
+    failure = "pump_running";
+  } else if (mqtt_->GetBrokerMode() == Services::BrokerMode::kAutonomous) {
+    failure = "autonomous_mode";
+  } else {
+    mqtt_->DisconnectForOta();
+    const auto result = installer_->Install(pending_url_, pending_sha_);
+    if (result != Services::OtaInstallResult::kOk) failure = Services::OtaInstallResultReason(result);
+  }
 #if defined(ARDUINO)
   now_ms = millis();
 #endif
-  if (result != Services::OtaInstallResult::kOk) {
-    StorePendingResult(
-        PendingResult::kFailure,
-        correlation_id,
-        version,
-        Services::OtaInstallResultReason(result),
-        now_ms);
-    return false;
+  pending_since_ms_ = now_ms;
+  if (failure) {
+    std::snprintf(pending_reason_, sizeof(pending_reason_), "%s", failure);
+    pending_result_ = PendingResult::kFailure;
+    return;
   }
-
   rollback_.MarkPending(now_ms);
-  StorePendingResult(PendingResult::kRestart, correlation_id, version, nullptr, now_ms);
-  return true;
+  pending_result_ = PendingResult::kRestart;
 }
 
 void OtaModule::SetInstaller(Services::OtaInstaller* installer) {
@@ -177,26 +196,14 @@ bool OtaModule::SendAck(const char* correlation_id, const char* result, const ch
   return mqtt_->Publish(topic, payload, false, 0);
 }
 
-void OtaModule::StorePendingResult(PendingResult result, const char* correlation_id,
-                                   const char* version, const char* reason, uint32_t now_ms) {
-  pending_result_ = result;
-  pending_since_ms_ = now_ms;
-  std::strncpy(pending_correlation_id_,
-               correlation_id ? correlation_id : "",
-               sizeof(pending_correlation_id_) - 1);
-  pending_correlation_id_[sizeof(pending_correlation_id_) - 1] = '\0';
-  std::strncpy(pending_version_, version ? version : "", sizeof(pending_version_) - 1);
-  pending_version_[sizeof(pending_version_) - 1] = '\0';
-  std::strncpy(pending_reason_, reason ? reason : "", sizeof(pending_reason_) - 1);
-  pending_reason_[sizeof(pending_reason_) - 1] = '\0';
-}
-
 void OtaModule::ClearPendingResult() {
   pending_result_ = PendingResult::kNone;
   pending_since_ms_ = 0;
   pending_correlation_id_[0] = '\0';
   pending_version_[0] = '\0';
   pending_reason_[0] = '\0';
+  pending_url_[0] = '\0';
+  pending_sha_[0] = '\0';
 }
 
 void OtaModule::RestartUpdatedFirmware() {
