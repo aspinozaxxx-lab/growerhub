@@ -86,6 +86,15 @@ bool LocalBrokerProfile::Decode(const char* raw, const char* device_id) {
   return true;
 }
 
+bool LocalBrokerProfile::IsFreshEnrollment(const char* raw, const char* device_id, uint32_t now, uint32_t previous) {
+  if (!raw || !device_id || !now || std::strlen(raw) >= kMaxDocument) return false;
+  DynamicJsonDocument doc(kMaxDocument + 512);
+  if (deserializeJson(doc, raw) || std::strcmp(doc["type"] | "", "broker.enroll") ||
+      std::strcmp(doc["device_id"] | "", device_id) || !doc["issued_at"].is<uint32_t>()) return false;
+  const auto issued = doc["issued_at"].as<uint32_t>();
+  return issued > previous && issued <= now && now - issued <= 120;
+}
+
 void LocalBrokerProfile::Load(StorageService* storage, const char* device_id) {
   mode = BrokerMode::kUnavailable;
   if (!storage) return;

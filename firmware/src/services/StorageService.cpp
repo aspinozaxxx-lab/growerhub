@@ -14,6 +14,7 @@
 
 #if defined(ARDUINO)
 #include <LittleFS.h>
+#include <esp_partition.h>
 #include <esp_rom_sys.h>
 #endif
 
@@ -49,6 +50,17 @@ static bool MakeDir(const char* path) {
 #if defined(ARDUINO)
 static const char* kCfgDir = "/cfg"; // katalog dlya cfg
 static const char* kDevicePath = "/cfg/device.json"; // sostoyanie OTA
+
+static bool EmptyFilesystemPartition() {
+  const auto* part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "spiffs");
+  if (!part) return false;
+  uint8_t block[256];
+  for (size_t offset = 0; offset < part->size; offset += sizeof(block)) {
+    if (esp_partition_read(part, offset, block, sizeof(block)) != ESP_OK) return false;
+    for (uint8_t value : block) if (value != 0xff) return false;
+  }
+  return true;
+}
 
 static bool EnsureCfgDir(bool storage_mounted) {
   if (!storage_mounted) {
@@ -89,6 +101,7 @@ void StorageService::Init(Core::Context& ctx) {
 
 #if defined(ARDUINO)
   storage_mounted_ = LittleFS.begin();
+  if (!storage_mounted_ && EmptyFilesystemPartition()) storage_mounted_ = LittleFS.begin(true);
   if (storage_mounted_) {
     Util::Logger::Info("[FS] mount ok");
   }
@@ -134,6 +147,7 @@ bool StorageService::ReadFile(const char* path, char* out, size_t out_size) {
   if (!file) {
     return false;
   }
+  if (file.size() >= out_size) { file.close(); return false; }
   size_t read_len = file.readBytes(out, out_size - 1);
   out[read_len] = '\0';
   file.close();
@@ -146,7 +160,7 @@ bool StorageService::ReadFile(const char* path, char* out, size_t out_size) {
   file.read(out, static_cast<std::streamsize>(out_size - 1));
   std::streamsize read_len = file.gcount();
   out[read_len] = '\0';
-  return true;
+  return !file.bad() && file.peek() == std::ifstream::traits_type::eof();
 #endif
 }
 

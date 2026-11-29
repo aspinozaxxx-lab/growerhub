@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <cstdlib>
 #include <string>
 
 #include "config/MqttTlsTrust.h"
@@ -129,6 +130,7 @@ void MqttService::Init(Core::Context& ctx) {
   }
 #if defined(ARDUINO)
   active_instance_ = this;
+  mqtt_client_.setBufferSize(LocalBrokerProfile::kMaxDocument + Core::kMqttTopicMax + 16);
   mqtt_client_.setCallback(MqttService::OnMessageThunk);
 #endif
   ReloadRoute(false);
@@ -347,6 +349,19 @@ bool MqttService::ApplyLocalPolicy(BrokerMode mode, uint32_t revision) {
 
 void MqttService::Loop() {
 #if defined(ARDUINO)
+  if (pending_enrollment_) {
+    auto enrollment = std::move(pending_enrollment_);
+    const auto utc = static_cast<uint32_t>(std::time(nullptr));
+    char previous[16]{};
+    storage_->ReadFile("/cfg/broker-enrolled", previous, sizeof(previous));
+    if (profile_.mode == BrokerMode::kCloud && cloud_ready_ && !PumpActive() &&
+        LocalBrokerProfile::IsFreshEnrollment(enrollment.get(), device_id_, utc, std::strtoul(previous, nullptr, 10))) {
+      char timestamp[16];
+      std::snprintf(timestamp, sizeof(timestamp), "%lu", static_cast<unsigned long>(utc));
+      if (storage_->WriteFileAtomic("/cfg/broker-enrolled", timestamp)) SaveLocalProfile(enrollment.get());
+    }
+    return;
+  }
   const uint32_t now_ms = millis();
   if (!config_ready_) {
     status_ = MqttConnectionStatus::kNotConfigured;
@@ -671,6 +686,16 @@ void MqttService::HandleMessage(char* topic, uint8_t* payload, unsigned int leng
     return;
   }
 
+  if (length >= Core::kMqttPayloadMax) {
+    if (length < LocalBrokerProfile::kMaxDocument && !pending_enrollment_ && cloud_ready_ &&
+        profile_.mode == BrokerMode::kCloud && Topics::IsCmdTopic(topic, device_id_) && !PumpActive() &&
+        !std::memchr(payload, 0, length)) {
+      pending_enrollment_.reset(new char[length + 1]);
+      std::memcpy(pending_enrollment_.get(), payload, length);
+      pending_enrollment_[length] = 0;
+    }
+    return;
+  }
   char payload_buf[Core::kMqttPayloadMax];
   unsigned int copy_len = length;
   if (copy_len >= Core::kMqttPayloadMax) {
@@ -683,8 +708,8 @@ void MqttService::HandleMessage(char* topic, uint8_t* payload, unsigned int leng
   const char* topic_str = topic ? topic : "";
   std::string log_line = "[MQTT] rx topic=";
   log_line += topic_str;
-  log_line += " payload=";
-  log_line += payload_buf;
+  log_line += " bytes=";
+  log_line += std::to_string(length);
   if (truncated) {
     log_line += " truncated=true";
   }

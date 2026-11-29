@@ -21,6 +21,7 @@ struct LocalBrokerProfile {
   static const char* ModeName(BrokerMode mode);
   static BrokerMode ParseMode(const char* name);
   bool Decode(const char* document, const char* device_id);
+  static bool IsFreshEnrollment(const char* document, const char* device_id, uint32_t now, uint32_t previous);
   void Load(StorageService* storage, const char* device_id);
   static bool Save(StorageService* storage, const char* document, const char* device_id, bool allow_cloud = false);
   static bool ChangeMode(StorageService* storage, const char* device_id, BrokerMode mode, uint32_t revision = 0);

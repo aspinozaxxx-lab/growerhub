@@ -46,9 +46,9 @@ static const char kWebHtml[] =
     "</html>";
 
 static const char kWebCss[] =
-    "html, body { height: 100%; }\n"
+    "* { box-sizing: border-box; } html, body { min-height: 100%; }\n"
     "body { margin: 0; font-family: \"Trebuchet MS\", \"Segoe UI\", sans-serif; "
-    "font-size: 200%; background: #f0f4f6; color: #1b1b1b; }\n"
+    "font-size: clamp(1rem, 2.4vw, 1.25rem); line-height: 1.45; background: #f0f4f6; color: #1b1b1b; }\n"
     ".wrap { min-height: 100%; display: flex; align-items: center; justify-content: center; "
     "padding: 1.5rem; }\n"
     ".card { width: 100%; max-width: 560px; background: #ffffff; border: 2px solid #1b1b1b; "

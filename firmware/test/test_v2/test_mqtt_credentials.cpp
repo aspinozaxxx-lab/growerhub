@@ -61,6 +61,11 @@ void test_mqtt_config_missing_and_invalid() {
 
 void test_local_broker_separates_autonomy_fallback_and_manual_recovery() {
   using Services::BrokerMode;
+  const char* envelope = R"({"type":"broker.enroll","device_id":"GROVIKA_040AB1","issued_at":1000})";
+  TEST_ASSERT_TRUE(Services::LocalBrokerProfile::IsFreshEnrollment(envelope, "GROVIKA_040AB1", 1100, 999));
+  TEST_ASSERT_FALSE(Services::LocalBrokerProfile::IsFreshEnrollment(envelope, "GROVIKA_040AB1", 1121, 0));
+  TEST_ASSERT_FALSE(Services::LocalBrokerProfile::IsFreshEnrollment(envelope, "GROVIKA_040AB1", 1100, 1000));
+  TEST_ASSERT_FALSE(Services::LocalBrokerProfile::IsFreshEnrollment(envelope, "GROVIKA_040AB2", 1100, 0));
   CleanupMqttStorage();
   Services::StorageService storage;
   Services::TimeService time;
