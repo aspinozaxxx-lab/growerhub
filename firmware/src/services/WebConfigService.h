@@ -56,6 +56,7 @@ class WebConfigService {
  const char* device_id_ = nullptr;
  // Ukazatel na MQTT servis.
  MqttService* mqtt_ = nullptr;
+ TimeService* time_ = nullptr;
  WiFiNetworkList wifi_list_{};
  char wifi_json_buf_[kWifiJsonBufferSize] = {};
 #if defined(ARDUINO)

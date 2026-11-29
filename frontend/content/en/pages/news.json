@@ -13,6 +13,7 @@
   },
   "entries": [
     {"id":"local-growerhub-offline-operation","published_at":"2026-11-30","kind":"feature","article_id":"lokalnyy-growerhub-bez-interneta","preview_position":"50% 45%"},
+    {"id":"local-farm-offline-clock-check","published_at":"2026-11-30","kind":"article_update","article_id":"lokalnyy-growerhub-bez-interneta","text":"Grovika now reconnects to its home server after a power cut even when the clocks have reset. Update the firmware from the device card. The guide explains what happens to scheduled routines and the pump timer."},
     {"id":"local-farm-board-onboarding","published_at":"2026-11-30","kind":"article_update","article_id":"lokalnyy-growerhub-bez-interneta","text":"The guide now covers local sign-in and adding a new Grovika without internet access. The dashboard identifies boards waiting for website pairing before they can use the backup connection."},
     {"id":"local-node-client-connection","published_at":"2026-11-30","kind":"fix","text":"Fixed release checks and the connection between the home server and the GrowerHub website. The server uses its farm pairing key for background requests, so the owner only needs to sign in during setup."},
     {"id":"grovika-ota-stack-recovery","published_at":"2026-11-29","kind":"fix","text":"Fixed a Grovika restart at the beginning of a firmware update. Boards that consistently restart as soon as an update begins on older firmware need a one-time USB recovery. Subsequent releases can be installed from the dashboard."},

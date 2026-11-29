@@ -6,6 +6,7 @@
  */
 
 #include "services/WebConfigService.h"
+#include "services/TimeService.h"
 
 #include <cctype>
 #include <cstdio>
@@ -398,6 +399,7 @@ void WebConfigService::Init(Core::Context& ctx) {
   event_queue_ = ctx.event_queue;
   device_id_ = ctx.device_id;
   mqtt_ = ctx.mqtt;
+  time_ = ctx.time;
   Util::Logger::Info("[CFG] init WebConfigService");
 
 #if defined(ARDUINO)
@@ -649,12 +651,14 @@ void WebConfigService::Init(Core::Context& ctx) {
     std::snprintf(payload,
                   sizeof(payload),
                   "{\"device_id\":\"%s\",\"sta_connected\":%s,\"sta_ip\":\"%s\","
-                  "\"ap_active\":%s,\"ap_ssid\":\"%s\",\"ap_ip\":\"%s\","
+                  "\"clock_valid\":%s,\"uptime_s\":%lu,\"ap_active\":%s,\"ap_ssid\":\"%s\",\"ap_ip\":\"%s\","
                   "\"ap_stations\":%u,\"wifi_channel\":%d,\"mqtt\":{\"status\":\"%s\","
                   "\"reason\":\"%s\",\"host\":\"%s\",\"port\":%u,\"tls\":true}}",
                   device_id,
                   sta_connected ? "true" : "false",
                   sta_ip.c_str(),
+                  time_ && time_->HasValidTime() ? "true" : "false",
+                  static_cast<unsigned long>(millis() / 1000),
                   ap_active ? "true" : "false",
                   active_ap_ssid.c_str(),
                   ap_ip.c_str(),

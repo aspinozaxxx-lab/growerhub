@@ -1,4 +1,7 @@
-﻿## 2026-11-29
+﻿## 2026-11-30
+- fix(mqtt): plata vosstanavlivaet svjaz s privjazannym brokerom v svoej podseti pri sbityh chasah; oblachnyj marshrut prodolzhaet proverjat srok sertifikata.
+
+## 2026-11-29
 - fix(ota): proverka HTTPS zapuskaetsya posle vozvrata iz MQTT; bufer zagruzki ne zanimaet stek osnovnoj zadachi.
 - feat(mqtt): personalnyj profil lokalnogo brokera, vozvrat na lokalnyj marshrut i strogo avtonomnyj rezhim posle perezagruzki.
 - feat(web): vladelec mozhet zagruzit profil i vruchnuju vernut ustrojstvo v oblako cherez lichnuju tochku dostupa.

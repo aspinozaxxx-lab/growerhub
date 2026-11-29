@@ -89,6 +89,29 @@ static const char* MqttStatusToString(MqttConnectionStatus status) {
 
 #if defined(ARDUINO)
 MqttService* MqttService::active_instance_ = nullptr;
+
+static int VerifyLocalBrokerDates(void*, mbedtls_x509_crt*, int, uint32_t* flags) {
+  *flags &= ~(MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE);
+  return 0;
+}
+
+void MqttService::BrokerTlsClient::SelectTrust(const char* ca, bool local) {
+  setCACert(ca);
+  local_profile_ = local;
+}
+
+int MqttService::BrokerTlsClient::connect(const char* host, uint16_t port) {
+  IPAddress peer;
+  if (!WiFi.hostByName(host, peer)) return 0;
+  const uint32_t mask = WiFi.subnetMask();
+  const bool private_peer = peer[0] == 10 || (peer[0] == 192 && peer[1] == 168) ||
+                            (peer[0] == 172 && peer[1] >= 16 && peer[1] <= 31);
+  const bool on_lan = mask && ((uint32_t(peer) ^ uint32_t(WiFi.localIP())) & mask) == 0;
+  // Isklyuchenie tolko dlya dat; mbedTLS proverjaet podpis, imja i naznachenie sertifikata.
+  const bool trust_local_dates = local_profile_ && private_peer && on_lan;
+  mbedtls_ssl_set_verify(&sslclient->ssl_ctx, trust_local_dates ? VerifyLocalBrokerDates : nullptr, nullptr);
+  return WiFiClientSecure::connect(peer, port, host, _CA_cert, nullptr, nullptr);
+}
 #endif
 
 MqttService::MqttService()
@@ -377,7 +400,16 @@ void MqttService::Loop() {
     }
     return;
   }
-  if (!HasValidTlsTime()) {
+  if (route_.IsCloudFallback() && !PumpActive() && now_ms - last_local_probe_ms_ >= 60000) {
+    last_local_probe_ms_ = now_ms;
+    WiFiClient probe;
+    if (probe.connect(profile_.host, profile_.port, 250)) {
+      probe.stop();
+      CloseRoute();
+      route_.PreferLocal();
+    }
+  }
+  if (!RouteHasRequiredTime()) {
     status_ = MqttConnectionStatus::kWaitingTime;
     status_reason_ = "waiting for valid system time";
     if (last_skip_log_ms_ == 0 ||
@@ -388,15 +420,6 @@ void MqttService::Loop() {
     return;
   }
   last_skip_log_ms_ = 0;
-  if (route_.IsCloudFallback() && !PumpActive() && now_ms - last_local_probe_ms_ >= 60000) {
-    last_local_probe_ms_ = now_ms;
-    WiFiClient probe;
-    if (probe.connect(profile_.host, profile_.port, 250)) {
-      probe.stop();
-      CloseRoute();
-      route_.PreferLocal();
-    }
-  }
   const bool connected = mqtt_client_.connected();
   if (connected) {
     status_ = MqttConnectionStatus::kConnected;
@@ -462,7 +485,7 @@ void MqttService::SetWifiReady(bool ready) {
       time_service_->RequestSyncNow(now_ms);
     }
     last_attempt_ms_ = 0;
-    if (config_ready_ && HasValidTlsTime()) {
+    if (config_ready_ && RouteHasRequiredTime()) {
       TryConnect(now_ms);
     }
   } else {
@@ -479,7 +502,8 @@ void MqttService::SetWifiReady(bool ready) {
 #endif
 }
 
-bool MqttService::HasValidTlsTime() const {
+bool MqttService::RouteHasRequiredTime() const {
+  if (route_.UsesLocal()) return true;
 #if defined(UNIT_TEST)
   return time_service_ && time_service_->HasValidTime();
 #elif defined(ARDUINO)
@@ -506,7 +530,7 @@ void MqttService::UpdateWaitingStatus() {
     status_reason_ = "waiting for Wi-Fi";
     return;
   }
-  if (!HasValidTlsTime()) {
+  if (!RouteHasRequiredTime()) {
     status_ = MqttConnectionStatus::kWaitingTime;
     status_reason_ = "waiting for valid system time";
     return;
@@ -573,7 +597,7 @@ bool MqttService::TryConnect(uint32_t now_ms) {
     last_attempt_ms_ = now_ms;
     return false;
   }
-  if (!HasValidTlsTime()) {
+  if (!RouteHasRequiredTime()) {
     status_ = MqttConnectionStatus::kWaitingTime;
     status_reason_ = "waiting for valid system time";
     last_attempt_ms_ = now_ms;
@@ -594,7 +618,7 @@ bool MqttService::TryConnect(uint32_t now_ms) {
   status_ = MqttConnectionStatus::kConnecting;
   status_reason_ = "TLS connection in progress";
   const bool local = route_.UsesLocal();
-  wifi_client_.setCACert(local ? profile_.ca : Config::kIsrgRootX1);
+  wifi_client_.SelectTrust(local ? profile_.ca : Config::kIsrgRootX1, local);
   mqtt_client_.setServer(GetHost(), GetPort());
   const bool connected = mqtt_client_.connect(client_id, device_id_, local ? profile_.password : credential_.password);
 

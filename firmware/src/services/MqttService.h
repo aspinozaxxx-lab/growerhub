@@ -143,7 +143,7 @@ class MqttService {
   static void OnMessageThunk(char* topic, uint8_t* payload, unsigned int length);
 #endif
   void PushEvent(const char* topic, const char* payload);
-  bool HasValidTlsTime() const;
+  bool RouteHasRequiredTime() const;
   void UpdateWaitingStatus();
   void ReloadRoute(bool keep_local_connection);
   void CloseRoute();
@@ -180,7 +180,15 @@ class MqttService {
   };
 
   static MqttService* active_instance_;
-  WiFiClientSecure wifi_client_;
+  class BrokerTlsClient final : public WiFiClientSecure {
+   public:
+    void SelectTrust(const char* ca, bool local);
+    int connect(const char* host, uint16_t port) override;
+
+   private:
+    bool local_profile_ = false;
+  };
+  BrokerTlsClient wifi_client_;
   PubSubClient mqtt_client_;
   std::unique_ptr<char[]> pending_enrollment_;
   PendingSub pending_subs_[kMaxPendingSubs]{};
