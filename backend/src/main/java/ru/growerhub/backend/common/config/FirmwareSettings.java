@@ -8,6 +8,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public class FirmwareSettings {
     private String binariesDir = "firmware_binaries";
     private int updateTimeoutSeconds = 300;
+    private String downloadBaseUrl = "https://growerhub.ru";
 
     public Path getFirmwareDir() {
         return Paths.get(binariesDir).toAbsolutePath().normalize();
@@ -19,6 +20,14 @@ public class FirmwareSettings {
 
     public void setBinariesDir(String binariesDir) {
         this.binariesDir = binariesDir;
+    }
+
+    public String getDownloadBaseUrl() {
+        return downloadBaseUrl;
+    }
+
+    public void setDownloadBaseUrl(String downloadBaseUrl) {
+        this.downloadBaseUrl = downloadBaseUrl;
     }
 
     public int getUpdateTimeoutSeconds() {
