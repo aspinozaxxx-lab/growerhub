@@ -26,9 +26,7 @@ public class SecurityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/health").permitAll()
-                        .requestMatchers(org.springframework.http.HttpMethod.POST,"/api/farm-node/*/report","/api/farm-node/*/grant","/api/farm-node/*/claim","/api/farm-node/*/settings","/api/farm-pair/redeem").permitAll()
-                        .requestMatchers(org.springframework.http.HttpMethod.GET,"/api/farm-node/*/release/*","/api/farm-node/*/snapshot/*").permitAll()
-                        .requestMatchers(org.springframework.http.HttpMethod.POST,"/api/farm-node/*/begin","/api/farm-node/*/enroll").permitAll()
+                        .requestMatchers(JwtAuthFilter::usesFarmCredentials).permitAll()
                         .requestMatchers(
                                 "/api/shop/catalog",
                                 "/api/shop/requests",

@@ -106,6 +106,25 @@ class FarmAutomationIntegrationTest extends IntegrationTestBase {
     }
 
     @Test
+    void pairedServerCanReportWithoutAnOwnerSession() {
+        String owner = buildToken(createUser("farm-pairing@example.com", "admin").getId());
+        int farm = createFarm(owner, "Локальная ферма");
+        String execution = "/api/automation/farms/" + farm + "/execution";
+        var pairing = given().auth().oauth2(owner).post(execution + "/pair")
+                .then().statusCode(200).extract().jsonPath();
+        String generation = pairing.getString("generation");
+        var report = Map.of("generation", generation, "mode", "observation", "revision", 0);
+        String node = "/api/farm-node/" + farm;
+        given().header("X-Farm-Link", pairing.getString("token")).contentType("application/json").body(report)
+                .post(node + "/report").then().statusCode(200).body("mode", equalTo("cloud"));
+        given().contentType("application/json").body(report)
+                .post(node + "/report").then().statusCode(403);
+        given().header("X-Farm-Link", "unpaired").header("X-Farm-Generation", generation)
+                .get(node + "/release/latest.json").then().statusCode(403);
+        given().get(execution).then().statusCode(401);
+    }
+
+    @Test
     void userOwnsMultipleFarmsAndCanMoveGreenhouseBetweenThem() {
         UserEntity admin = createUser("farm-admin@example.com", "admin");
         UserEntity other = createUser("farm-other@example.com", "user");

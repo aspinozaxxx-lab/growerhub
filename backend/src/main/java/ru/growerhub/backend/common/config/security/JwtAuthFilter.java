@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -35,6 +36,21 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             "/api/demo/logout"
     );
 
+    private static final Pattern FARM_POST = Pattern.compile(
+            "/api/(?:farm-pair/redeem|farm-node/[1-9][0-9]*/(?:report|grant|claim|settings|begin|enroll))");
+    private static final Pattern FARM_GET = Pattern.compile(
+            "/api/farm-node/[1-9][0-9]*/(?:release/(?:latest[.]json|[0-9a-f]{64}[.]tgz)|snapshot/(?:observation|handover))");
+
+    public static boolean usesFarmCredentials(HttpServletRequest request) {
+        String path = request.getRequestURI();
+        if (path == null) return false;
+        return switch (request.getMethod()) {
+            case "POST" -> FARM_POST.matcher(path).matches();
+            case "GET" -> FARM_GET.matcher(path).matches();
+            default -> false;
+        };
+    }
+
     private final AuthFacade authFacade;
     private final UserFacade userFacade;
     private final ObjectMapper objectMapper;
@@ -54,7 +70,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         if (path == null || !path.startsWith("/api/")) {
             return true;
         }
-        if (PUBLIC_PATHS.contains(path)) {
+        if (PUBLIC_PATHS.contains(path) || usesFarmCredentials(request)) {
             return true;
         }
         if (path.startsWith("/api/auth/sso/")) {
