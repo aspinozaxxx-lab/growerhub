@@ -1,4 +1,5 @@
 ﻿## 2026-11-30
+- fix(ota): sutocnyj nomer reliza odinakov v raznyh chasovyh pojasah sborshchikov.
 - fix(mqtt): plata vosstanavlivaet svjaz s privjazannym brokerom v svoej podseti pri sbityh chasah; oblachnyj marshrut prodolzhaet proverjat srok sertifikata.
 
 ## 2026-11-29
