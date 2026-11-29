@@ -21,6 +21,7 @@
 
 #if defined(ARDUINO)
 #include <Arduino.h>
+#include <esp_random.h>
 #include <WiFi.h>
 #if defined(ESP32)
 #include <esp_heap_caps.h>
@@ -587,13 +588,42 @@ void WiFiService::StartStaConnect(uint32_t now_ms) {
   sta_index_ = (sta_index_ + 1) % preferred_.count;
 }
 
+namespace {
+bool ReadOwnerKey(StorageService* storage, char (&key)[33]) {
+  if (!storage || !storage->ReadFile("/cfg/setup.key", key, sizeof(key)) || std::strlen(key) != 32) return false;
+  return std::strspn(key, "0123456789abcdef") == 32;
+}
+}
+
+bool WiFiService::OpenOwnerSetup(char (&key)[33]) {
+#if defined(ARDUINO)
+  if (!storage_) return false;
+  if (!ReadOwnerKey(storage_, key)) {
+    uint8_t bytes[16];
+    esp_fill_random(bytes, sizeof(bytes));
+    for (size_t i = 0; i < sizeof(bytes); ++i) std::snprintf(key + 2 * i, 3, "%02x", bytes[i]);
+    if (!storage_->WriteFileAtomic("/cfg/setup.key", key)) return false;
+  }
+  if (!IsOwnerApActive()) {
+    WiFi.softAPdisconnect(false);
+    StartAccessPoint();
+  }
+  return IsOwnerApActive();
+#else
+  (void)key;
+  return false;
+#endif
+}
+
 void WiFiService::StartAccessPoint() {
 #if defined(ARDUINO)
   WiFi.mode(WIFI_AP_STA);
 
   const char* ap_ssid = device_id_ ? device_id_ : "GROVIKA_UNKNOWN";
 
-  ap_started_ = WiFi.softAP(ap_ssid, kApPassword);
+  char key[33]{};
+  owner_ap_ = ReadOwnerKey(storage_, key);
+  ap_started_ = WiFi.softAP(ap_ssid, owner_ap_ ? key : kApPassword);
   char log_buf[128];
   std::snprintf(log_buf,
                 sizeof(log_buf),

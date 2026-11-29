@@ -16,6 +16,7 @@
 #include "core/EventQueue.h"
 #include "services/StorageService.h"
 #include "services/TimeService.h"
+#include "modules/ActuatorModule.h"
 #include "services/Topics.h"
 #include "util/Logger.h"
 
@@ -99,6 +100,7 @@ void MqttService::Init(Core::Context& ctx) {
   event_queue_ = ctx.event_queue;
   storage_ = ctx.storage;
   time_service_ = ctx.time;
+  actuator_ = ctx.actuator;
   device_id_ = ctx.device_id;
   last_attempt_ms_ = 0;
   last_connected_ = false;
@@ -113,6 +115,7 @@ void MqttService::Init(Core::Context& ctx) {
 
   const MqttCredentialLoadResult load_result =
       MqttCredentialConfigStore::Load(storage_, device_id_, &credential_);
+  cloud_ready_ = load_result == MqttCredentialLoadResult::kOk;
   if (load_result == MqttCredentialLoadResult::kOk) {
     config_ready_ = true;
     status_ = MqttConnectionStatus::kWaitingWifi;
@@ -127,16 +130,8 @@ void MqttService::Init(Core::Context& ctx) {
 #if defined(ARDUINO)
   active_instance_ = this;
   mqtt_client_.setCallback(MqttService::OnMessageThunk);
-  wifi_client_.setCACert(Config::kIsrgRootX1);
-  mqtt_client_.setServer(kMqttHost, kMqttPort);
-  char log_buf[192];
-  std::snprintf(log_buf,
-                sizeof(log_buf),
-                "[MQTT] set_server host=%s port=%u tls=true",
-                kMqttHost,
-                static_cast<unsigned int>(kMqttPort));
-  Util::Logger::Info(log_buf);
 #endif
+  ReloadRoute(false);
 }
 
 bool MqttService::Publish(const char* topic, const char* payload, bool retain, int qos) {
@@ -161,8 +156,8 @@ bool MqttService::Publish(const char* topic, const char* payload, bool retain, i
   std::snprintf(log_buf,
                 sizeof(log_buf),
                 "[MQTT] publish host=%s port=%u client_id=%s user=%s",
-                kMqttHost,
-                static_cast<unsigned int>(kMqttPort),
+                GetHost(),
+                static_cast<unsigned int>(GetPort()),
                 client_id,
                 client_id);
   Util::Logger::Info(log_buf);
@@ -278,15 +273,76 @@ const char* MqttService::GetStatusReason() const {
 }
 
 const char* MqttService::GetHost() const {
-  return kMqttHost;
+  return route_.UsesLocal() ? profile_.host : kMqttHost;
 }
 
 uint16_t MqttService::GetPort() const {
-  return kMqttPort;
+  return route_.UsesLocal() ? profile_.port : kMqttPort;
 }
 
 bool MqttService::IsTls() const {
   return true;
+}
+
+bool MqttService::PumpActive() const {
+  return actuator_ && actuator_->IsPumpRunning();
+}
+
+void MqttService::CloseRoute() {
+  ++route_generation_;
+#if defined(ARDUINO)
+  if (mqtt_client_.connected()) mqtt_client_.disconnect();
+  wifi_client_.stop();
+#endif
+  connected_ = false;
+  last_connected_ = false;
+  last_attempt_ms_ = 0;
+  last_subscribe_attempt_ms_ = 0;
+}
+
+void MqttService::ReloadRoute(bool keep_local_connection) {
+  if (!keep_local_connection) CloseRoute();
+  profile_.Load(storage_, device_id_);
+  route_.SetMode(profile_.mode);
+  config_ready_ = route_.UsesLocal() || (profile_.mode == BrokerMode::kCloud && cloud_ready_);
+  if (!config_ready_) {
+    status_ = MqttConnectionStatus::kNotConfigured;
+    if (profile_.mode == BrokerMode::kUnavailable) status_reason_ = "broker profile invalid";
+  } else if (!keep_local_connection) {
+    status_ = MqttConnectionStatus::kWaitingWifi;
+    status_reason_ = "waiting for network";
+  }
+  if (time_service_) time_service_->SetNetworkTimeHost(route_.UsesLocal() ? profile_.host : nullptr,
+      profile_.mode == BrokerMode::kReliable);
+}
+
+bool MqttService::SaveLocalProfile(const char* document) {
+  if (PumpActive()) return false;
+  if (!LocalBrokerProfile::Save(storage_, document, device_id_)) return false;
+  ReloadRoute(false);
+  return config_ready_;
+}
+
+bool MqttService::SelectBrokerMode(BrokerMode mode) {
+  if (mode == BrokerMode::kUnavailable || (mode == BrokerMode::kCloud && !cloud_ready_)) return false;
+  if (mode == profile_.mode) return config_ready_;
+  const bool keep_local = route_.UsesLocal() && mode != BrokerMode::kCloud;
+  if ((!keep_local && PumpActive()) || !LocalBrokerProfile::ChangeMode(storage_, device_id_, mode)) return false;
+  ReloadRoute(keep_local);
+  return config_ready_;
+}
+
+bool MqttService::AcceptsInbound(const Core::Event& event) const {
+  return event.type != Core::EventType::kMqttMessage || event.value == route_generation_;
+}
+
+bool MqttService::ApplyLocalPolicy(BrokerMode mode, uint32_t revision) {
+  if (!route_.UsesLocal() || !revision || revision < profile_.policy_revision ||
+      (mode != BrokerMode::kReliable && mode != BrokerMode::kAutonomous)) return false;
+  if (revision == profile_.policy_revision) return mode == profile_.mode;
+  if (!LocalBrokerProfile::ChangeMode(storage_, device_id_, mode, revision)) return false;
+  ReloadRoute(true);
+  return config_ready_ && profile_.mode == mode && profile_.policy_revision == revision;
 }
 
 void MqttService::Loop() {
@@ -317,6 +373,15 @@ void MqttService::Loop() {
     return;
   }
   last_skip_log_ms_ = 0;
+  if (route_.IsCloudFallback() && !PumpActive() && now_ms - last_local_probe_ms_ >= 60000) {
+    last_local_probe_ms_ = now_ms;
+    WiFiClient probe;
+    if (probe.connect(profile_.host, profile_.port, 250)) {
+      probe.stop();
+      CloseRoute();
+      route_.PreferLocal();
+    }
+  }
   const bool connected = mqtt_client_.connected();
   if (connected) {
     status_ = MqttConnectionStatus::kConnected;
@@ -468,7 +533,7 @@ void MqttService::PushEvent(const char* topic, const char* payload) {
 
   Core::Event event{};
   event.type = Core::EventType::kMqttMessage;
-  event.value = 0;
+  event.value = route_generation_;
 
   std::strncpy(event.mqtt.topic, topic, Core::kMqttTopicMax - 1);
   event.mqtt.topic[Core::kMqttTopicMax - 1] = '\0';
@@ -480,6 +545,7 @@ void MqttService::PushEvent(const char* topic, const char* payload) {
 
 #if defined(ARDUINO)
 bool MqttService::TryConnect(uint32_t now_ms) {
+  if (PumpActive()) return false;
   if (!config_ready_ || !device_id_ || device_id_[0] == '\0') {
     status_ = MqttConnectionStatus::kNotConfigured;
     status_reason_ = "mqtt.json invalid";
@@ -505,21 +571,32 @@ bool MqttService::TryConnect(uint32_t now_ms) {
   std::snprintf(log_buf,
                 sizeof(log_buf),
                 "[MQTT] connect attempt host=%s port=%u client_id=%s tls=true",
-                kMqttHost,
-                static_cast<unsigned int>(kMqttPort),
+                GetHost(),
+                static_cast<unsigned int>(GetPort()),
                 client_id);
   Util::Logger::Info(log_buf);
 
   status_ = MqttConnectionStatus::kConnecting;
   status_reason_ = "TLS connection in progress";
-  const bool connected = mqtt_client_.connect(client_id, device_id_, credential_.password);
+  const bool local = route_.UsesLocal();
+  wifi_client_.setCACert(local ? profile_.ca : Config::kIsrgRootX1);
+  mqtt_client_.setServer(GetHost(), GetPort());
+  const bool connected = mqtt_client_.connect(client_id, device_id_, local ? profile_.password : credential_.password);
 
   if (connected) {
+    route_.Connected();
     Util::Logger::Info("[MQTT] connected");
     status_ = MqttConnectionStatus::kConnected;
     status_reason_ = "connected";
     SubscribePending(now_ms);
   } else {
+    if (local) {
+      route_.LocalAttemptFailed(cloud_ready_);
+      if (route_.IsCloudFallback()) {
+        ++route_generation_;
+        last_local_probe_ms_ = now_ms;
+      }
+    }
     const int rc = mqtt_client_.state();
     if (rc == 4 || rc == 5) {
       status_ = MqttConnectionStatus::kAuthFailed;

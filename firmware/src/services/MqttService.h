@@ -10,7 +10,9 @@
 #include <cstddef>
 #include <cstdint>
 #include "core/Context.h"
+#include "core/EventQueue.h"
 #include "services/MqttCredentialConfig.h"
+#include "services/LocalBrokerProfile.h"
 
 #if defined(ARDUINO)
 #include <PubSubClient.h>
@@ -99,6 +101,14 @@ class MqttService {
    * Priznak obyazatelnogo TLS.
    */
   bool IsTls() const;
+  BrokerMode GetBrokerMode() const { return profile_.mode; }
+  bool IsLocalRoute() const { return route_.UsesLocal(); }
+  bool IsFallbackRoute() const { return route_.IsCloudFallback(); }
+  uint32_t PolicyRevision() const { return profile_.policy_revision; }
+  bool ApplyLocalPolicy(BrokerMode mode, uint32_t revision);
+  bool SaveLocalProfile(const char* document);
+  bool SelectBrokerMode(BrokerMode mode);
+  bool AcceptsInbound(const Core::Event& event) const;
 
 #if defined(UNIT_TEST)
   /**
@@ -134,6 +144,9 @@ class MqttService {
   void PushEvent(const char* topic, const char* payload);
   bool HasValidTlsTime() const;
   void UpdateWaitingStatus();
+  void ReloadRoute(bool keep_local_connection);
+  void CloseRoute();
+  bool PumpActive() const;
 
   Core::EventQueue* event_queue_ = nullptr;
   StorageService* storage_ = nullptr;
@@ -149,6 +162,12 @@ class MqttService {
   const char* status_reason_ = "mqtt.json missing";
   bool config_ready_ = false;
   MqttCredentialConfig credential_{};
+  bool cloud_ready_ = false;
+  LocalBrokerProfile profile_{};
+  BrokerSelection route_{};
+  Modules::ActuatorModule* actuator_ = nullptr;
+  uint32_t route_generation_ = 0;
+  uint32_t last_local_probe_ms_ = 0;
 
 #if defined(ARDUINO)
   static constexpr size_t kPendingTopicMax = 128;

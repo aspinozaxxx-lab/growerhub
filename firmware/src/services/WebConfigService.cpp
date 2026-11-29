@@ -364,6 +364,34 @@ WiFiNetworkList WebConfigService::GetNetworksForTests() {
 }
 #endif
 
+#if defined(ARDUINO)
+bool WebConfigService::OwnerRequest() {
+  const String address = WiFi.softAPIP().toString();
+  const String host = server_->hostHeader();
+  const bool allowed = wifi_ && wifi_->IsOwnerApActive() && server_->client().localIP() == WiFi.softAPIP() &&
+      (host == address || host == address + ":80") && server_->header("X-Grovika-Setup") == "1";
+  if (!allowed) server_->send(403, "text/plain; charset=utf-8", "Подключитесь к персональной сети устройства с паролем владельца.");
+  return allowed;
+}
+
+void WebConfigService::HandleOwnerConsole() {
+  for (unsigned count = 0; count < 24 && Serial.available() > 0; ++count) {
+    int ch = Serial.read();
+    if (ch == '\r') continue;
+    if (ch == '\n') {
+      console_command_[console_length_] = 0;
+      if (!std::strcmp(console_command_, "GH OWNER") && wifi_) {
+        char key[33]{};
+        if (wifi_->OpenOwnerSetup(key)) Serial.printf("Grovika owner Wi-Fi key: %s\n", key);
+      }
+      console_length_ = 0;
+    } else if (console_length_ + 1 < sizeof(console_command_)) {
+      console_command_[console_length_++] = static_cast<char>(ch);
+    }
+  }
+}
+#endif
+
 void WebConfigService::Init(Core::Context& ctx) {
   storage_ = ctx.storage;
   wifi_ = ctx.wifi;
@@ -376,6 +404,27 @@ void WebConfigService::Init(Core::Context& ctx) {
   if (!server_) {
     server_ = new WebServer(80);
   }
+  const char* setup_headers[] = {"X-Grovika-Setup"};
+  server_->collectHeaders(setup_headers, 1);
+  server_->on("/api/broker/profile", HTTP_POST, [this]() {
+    if (!OwnerRequest()) return;
+    const String raw = server_->arg("plain");
+    if (raw.length() >= LocalBrokerProfile::kMaxDocument || !mqtt_ || !mqtt_->SaveLocalProfile(raw.c_str())) {
+      server_->send(409, "text/plain; charset=utf-8", "Проверьте профиль и номер устройства. Во время полива смена сервера недоступна.");
+      return;
+    }
+    server_->send(200, "text/plain; charset=utf-8", "Локальный профиль сохранён.");
+  });
+  server_->on("/api/broker/mode", HTTP_POST, [this]() {
+    if (!OwnerRequest()) return;
+    const BrokerMode mode = LocalBrokerProfile::ParseMode(server_->arg("plain").c_str());
+    if (!mqtt_ || !mqtt_->SelectBrokerMode(mode)) {
+      server_->send(409, "text/plain; charset=utf-8", "Переход недоступен. Проверьте привязку и дождитесь остановки насоса.");
+      return;
+    }
+    server_->send(200, "text/plain; charset=utf-8", mode == BrokerMode::kCloud ?
+        "Выбран облачный MQTT. Восстановление сценариев фермы доступно в кабинете GrowerHub." : "Режим сохранён.");
+  });
 
   server_->on("/", HTTP_GET, [this]() {
     LogHeap("web_before_render");
@@ -405,6 +454,15 @@ void WebConfigService::Init(Core::Context& ctx) {
     mqtt_line += " TLS=включён причина=";
     mqtt_line += mqtt_ ? MqttReasonLabel(mqtt_->GetStatusReason()) : "сервис MQTT недоступен";
     mqtt_line += ")";
+    if (mqtt_) {
+      mqtt_line += " · ";
+      switch (mqtt_->GetBrokerMode()) {
+        case BrokerMode::kAutonomous: mqtt_line += "автономная работа"; break;
+        case BrokerMode::kReliable: mqtt_line += "повышение надёжности"; break;
+        case BrokerMode::kCloud: mqtt_line += "облачное управление"; break;
+        default: mqtt_line += "требуется восстановить профиль";
+      }
+    }
 
     const char* html = Website::Html();
     const char* device_pos = std::strstr(html, kDeviceIdPlaceholder);
@@ -617,6 +675,7 @@ void WebConfigService::Init(Core::Context& ctx) {
 void WebConfigService::Loop(Core::Context& ctx) {
   (void)ctx;
 #if defined(ARDUINO)
+  HandleOwnerConsole();
   if (server_started_ && server_) {
     server_->handleClient();
   }

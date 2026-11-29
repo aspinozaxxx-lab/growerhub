@@ -124,6 +124,10 @@ bool OtaModule::StartUpdate(const char* url, const char* version, const char* sh
     return false;
   }
 
+  if (mqtt_->GetBrokerMode() == Services::BrokerMode::kAutonomous) {
+    SendAck(correlation_id, "declined", "failed", version, "autonomous_mode");
+    return false;
+  }
   if (!SendAck(correlation_id, "accepted", "downloading", version, nullptr)) {
     return false;
   }

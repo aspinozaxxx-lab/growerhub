@@ -59,6 +59,8 @@ class WiFiService {
    * Vozvrashaet predpochtennyi spisok setei.
    */
   WiFiNetworkList GetPreferredNetworks() const;
+  bool OpenOwnerSetup(char (&key)[33]);
+  bool IsOwnerApActive() const { return ap_started_ && owner_ap_; }
   /**
    * Parsit wifi.json v spisok setei.
    */
@@ -93,6 +95,7 @@ class WiFiService {
   // Bufer konfiguracii v staticheskoj pamyati, chtoby ne perepolnyat stack ESP32.
   mutable char config_json_buf_[2048] = {};
   bool ap_started_ = false;
+  bool owner_ap_ = false;
   int last_status_ = -1;
 };
 

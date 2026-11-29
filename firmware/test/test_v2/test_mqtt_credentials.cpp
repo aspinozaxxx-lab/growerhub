@@ -16,6 +16,8 @@ const char* kDeviceId = "GROVIKA_040AB1";
 const char* kPassword = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 void CleanupMqttStorage() {
+  std::remove("test/tmp/test_storage_mqtt_credentials/cfg/broker.json");
+  std::remove("test/tmp/test_storage_mqtt_credentials/cfg/broker-managed");
   std::remove("test/tmp/test_storage_mqtt_credentials/cfg/mqtt.json");
   std::remove("test/tmp/test_storage_mqtt_credentials/cfg");
   std::remove("test/tmp/test_storage_mqtt_credentials");
@@ -55,6 +57,46 @@ void test_mqtt_config_missing_and_invalid() {
   invalid_mqtt.Init(ctx);
   TEST_ASSERT_FALSE(invalid_mqtt.IsConfiguredForTests());
   TEST_ASSERT_EQUAL_STRING("mqtt.json invalid", invalid_mqtt.GetStatusReason());
+}
+
+void test_local_broker_separates_autonomy_fallback_and_manual_recovery() {
+  using Services::BrokerMode;
+  CleanupMqttStorage();
+  Services::StorageService storage;
+  Services::TimeService time;
+  Services::MqttService device;
+  Core::Context ctx = BuildContext(&storage, &time, &device);
+  storage.SetRootForTests(kRoot);
+  storage.Init(ctx);
+  TEST_ASSERT_TRUE(storage.WriteFileAtomic("/cfg/mqtt.json",
+      "{\"schema_version\":1,\"device_id\":\"GROVIKA_040AB1\",\"password\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}"));
+  device.Init(ctx);
+  const char* profile = "{\"v\":1,\"device_id\":\"GROVIKA_040AB1\",\"host\":\"192.168.0.81\",\"port\":8883,"
+      "\"mode\":\"autonomous\",\"password\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB\","
+      "\"ca\":\"-----BEGIN CERTIFICATE-----\\nZml4dHVyZQ==\\n-----END CERTIFICATE-----\\n\"}";
+  TEST_ASSERT_TRUE(device.SaveLocalProfile(profile));
+  Services::MqttService restarted;
+  restarted.Init(ctx);
+  TEST_ASSERT_EQUAL_STRING("192.168.0.81", restarted.GetHost());
+  Services::BrokerSelection selection;
+  selection.SetMode(restarted.GetBrokerMode());
+  for (int i = 0; i < 10; ++i) selection.LocalAttemptFailed(true);
+  TEST_ASSERT_TRUE(selection.UsesLocal());
+  TEST_ASSERT_FALSE(selection.IsCloudFallback());
+  TEST_ASSERT_TRUE(restarted.SelectBrokerMode(BrokerMode::kReliable));
+  selection.SetMode(restarted.GetBrokerMode());
+  for (int i = 0; i < 3; ++i) selection.LocalAttemptFailed(true);
+  TEST_ASSERT_TRUE(selection.IsCloudFallback());
+  selection.PreferLocal();
+  TEST_ASSERT_TRUE(selection.UsesLocal());
+  TEST_ASSERT_TRUE(storage.WriteFileAtomic("/cfg/broker.json", "{"));
+  restarted.Init(ctx);
+  TEST_ASSERT_FALSE(restarted.IsConfiguredForTests());
+  TEST_ASSERT_TRUE(restarted.SelectBrokerMode(BrokerMode::kCloud));
+  restarted.Init(ctx);
+  TEST_ASSERT_TRUE(restarted.IsConfiguredForTests());
+  TEST_ASSERT_EQUAL_STRING("growerhub.ru", restarted.GetHost());
+  CleanupMqttStorage();
 }
 
 void test_mqtt_config_tls_time_gate_and_secret_free_log() {

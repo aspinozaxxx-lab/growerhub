@@ -61,6 +61,10 @@ class WebConfigService {
 #if defined(ARDUINO)
   WebServer* server_ = nullptr;
   bool server_started_ = false;
+  bool OwnerRequest();
+  void HandleOwnerConsole();
+  char console_command_[24]{};
+  size_t console_length_ = 0;
 #endif
 };
 

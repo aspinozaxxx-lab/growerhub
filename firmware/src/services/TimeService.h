@@ -37,6 +37,7 @@ class TimeService {
   bool IsSynced() const;
   bool HasValidTime() const;
   void RequestSyncNow(uint32_t now_ms);
+  void SetNetworkTimeHost(const char* host, bool public_backup);
   bool GetLogTimestamp(char* out, size_t out_size) const;
 
 #if defined(UNIT_TEST)
@@ -61,6 +62,8 @@ class TimeService {
   void ScheduleResync(uint32_t now_ms, const char* reason);
 
   INtpClient* ntp_ = nullptr;
+  char ntp_host_[96]{};
+  bool public_ntp_backup_ = false;
   std::unique_ptr<INtpClient> owned_ntp_;
   std::time_t cached_utc_ = 0;
   bool time_valid_ = false;

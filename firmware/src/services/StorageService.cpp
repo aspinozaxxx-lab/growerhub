@@ -23,6 +23,7 @@
 
 #if defined(_WIN32)
 #include <direct.h>
+#include <windows.h>
 #else
 #include <sys/stat.h>
 #endif
@@ -90,14 +91,6 @@ void StorageService::Init(Core::Context& ctx) {
   storage_mounted_ = LittleFS.begin();
   if (storage_mounted_) {
     Util::Logger::Info("[FS] mount ok");
-  } else {
-    Util::Logger::Info("[FS] mount failed -> format");
-    const bool formatted = LittleFS.format();
-    Util::Logger::Info(formatted ? "[FS] format ok" : "[FS] format failed");
-    storage_mounted_ = LittleFS.begin();
-    if (storage_mounted_) {
-      Util::Logger::Info("[FS] mount ok");
-    }
   }
   if (!storage_mounted_) {
     Util::Logger::Info("[FS] mount failed");
@@ -184,12 +177,9 @@ bool StorageService::WriteFileAtomic(const char* path, const char* payload) {
   }
   size_t written = file.print(payload);
   file.close();
-  if (written == 0) {
+  if (written == 0 || written != std::strlen(payload)) {
     LittleFS.remove(temp_path);
     return false;
-  }
-  if (LittleFS.exists(full_path)) {
-    LittleFS.remove(full_path);
   }
   if (!LittleFS.rename(temp_path, full_path)) {
     LittleFS.remove(temp_path);
@@ -203,9 +193,14 @@ bool StorageService::WriteFileAtomic(const char* path, const char* payload) {
       return false;
     }
     file.write(payload, static_cast<std::streamsize>(std::strlen(payload)));
+    file.close();
+    if (!file) { std::remove(temp_path); return false; }
   }
-  std::remove(full_path);
+#if defined(_WIN32)
+  if (!MoveFileExA(temp_path, full_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+#else
   if (std::rename(temp_path, full_path) != 0) {
+#endif
     std::remove(temp_path);
     return false;
   }

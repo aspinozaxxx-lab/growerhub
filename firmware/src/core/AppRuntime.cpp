@@ -146,10 +146,10 @@ void AppRuntime::Tick() {
 
 void AppRuntime::InitServices() {
   storage_service_.Init(context_);
+  mqtt_service_.Init(context_);
   time_service_.Init(context_);
   wifi_service_.Init(context_);
   web_config_service_.Init(context_);
-  mqtt_service_.Init(context_);
 }
 
 void AppRuntime::InitModules() {
@@ -165,6 +165,7 @@ void AppRuntime::InitModules() {
 }
 
 void AppRuntime::DispatchEvent(const Event& event) {
+  if (!mqtt_service_.AcceptsInbound(event)) return;
   if (event.type == Core::EventType::kWifiStaUp) {
     mqtt_service_.SetWifiReady(true);
   } else if (event.type == Core::EventType::kWifiStaDown) {

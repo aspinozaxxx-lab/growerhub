@@ -92,6 +92,8 @@ static bool ExtractUintField(const char* json, const char* key, uint32_t& out) {
 bool ParseCommand(const char* json, Command& out, ParseError& error) {
   out.type = CommandType::kUnknown;
   out.duration_s = 0;
+  out.policy_revision = 0;
+  out.broker_mode[0] = '\0';
   out.correlation_id[0] = '\0';
   out.ota_url[0] = '\0';
   out.firmware_version[0] = '\0';
@@ -129,6 +131,17 @@ bool ParseCommand(const char* json, Command& out, ParseError& error) {
 
   if (std::strcmp(type_buf, "reboot") == 0) {
     out.type = CommandType::kReboot;
+    return true;
+  }
+
+  if (std::strcmp(type_buf, "broker.policy") == 0) {
+    out.type = CommandType::kBrokerPolicy;
+    if (!out.correlation_id[0] || !ExtractUintField(json, "revision", out.policy_revision) ||
+        !out.policy_revision || !ExtractStringField(json, "mode", out.broker_mode, sizeof(out.broker_mode)) ||
+        (std::strcmp(out.broker_mode, "autonomous") && std::strcmp(out.broker_mode, "reliability"))) {
+      error = ParseError::kInvalidJson;
+      return false;
+    }
     return true;
   }
 
