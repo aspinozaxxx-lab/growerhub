@@ -35,6 +35,8 @@ static const char* CommandTypeToString(Util::CommandType type) {
       return "reboot";
     case Util::CommandType::kOta:
       return "ota";
+    case Util::CommandType::kBrokerPolicy:
+      return "broker.policy";
     case Util::CommandType::kUnknown:
     default:
       return "unknown";
@@ -118,10 +120,23 @@ void CommandRouterModule::HandleCommand(const char* topic, const char* payload) 
                 command.correlation_id);
   Util::Logger::Info(log_buf);
 
+  if (command.type == Util::CommandType::kBrokerPolicy) {
+    const auto mode = Services::LocalBrokerProfile::ParseMode(command.broker_mode);
+    if (mqtt_->ApplyLocalPolicy(mode, command.policy_revision)) SendAckStatus(command.correlation_id, command.broker_mode, true);
+    else SendAckError(command.correlation_id, "policy_not_applied");
+    return;
+  }
+
   if (command.type == Util::CommandType::kPumpStart) {
-    actuator_->StartPump(command.duration_s, command.correlation_id);
     if (command.correlation_id[0] == '\0') {
       SendAckError("", "bad command format: correlation_id missing");
+    } else if (mqtt_->IsFallbackRoute()) {
+      SendAckError(command.correlation_id, "local_execution_owner");
+    } else if (!actuator_->StartPump(command.duration_s, command.correlation_id)) {
+      const auto current = actuator_->GetManualWateringState();
+      if (current.active && !std::strcmp(current.correlation_id, command.correlation_id))
+        SendAckStatus(command.correlation_id, "running", true);
+      else SendAckError(command.correlation_id, "pump_start_declined");
     } else {
       SendAckStatus(command.correlation_id, "running", true);
     }

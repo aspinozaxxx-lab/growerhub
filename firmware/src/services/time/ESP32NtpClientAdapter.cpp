@@ -24,8 +24,9 @@ namespace {
 
 namespace Services {
 
-ESP32NtpClientAdapter::ESP32NtpClientAdapter(const char* server)
+ESP32NtpClientAdapter::ESP32NtpClientAdapter(const char* server, bool public_backup)
     : server_(ResolveServer(server)),
+      public_backup_(public_backup),
       last_sync_utc_(0),
       has_fresh_(false),
       in_progress_(false) {}
@@ -43,7 +44,7 @@ bool ESP32NtpClientAdapter::SyncOnce(uint32_t timeout_ms) {
   last_sync_utc_ = 0;
 
 #if defined(ARDUINO)
-  configTime(0, 0, server_);
+  configTime(0, 0, server_, public_backup_ ? kDefaultServer : nullptr, nullptr);
   const unsigned long start = millis();
   timeval tv{};
   while ((millis() - start) <= timeout_ms) {

@@ -8,6 +8,7 @@
 #include "services/TimeService.h"
 
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 
 #include "services/time/ESP32NtpClientAdapter.h"
@@ -45,7 +46,7 @@ void TimeService::Init(Core::Context& ctx) {
 
   if (!ntp_) {
 #if defined(ARDUINO)
-    owned_ntp_.reset(new ESP32NtpClientAdapter());
+    owned_ntp_.reset(new ESP32NtpClientAdapter(ntp_host_, public_ntp_backup_));
     ntp_ = owned_ntp_.get();
 #endif
   }
@@ -69,6 +70,23 @@ void TimeService::Init(Core::Context& ctx) {
     }
   }
   ScheduleRetry(now_ms, "startup_fail");
+}
+
+void TimeService::SetNetworkTimeHost(const char* host, bool public_backup) {
+  const char* next = host ? host : "";
+  if (!std::strcmp(ntp_host_, next) && public_ntp_backup_ == public_backup) return;
+  public_ntp_backup_ = public_backup;
+  std::snprintf(ntp_host_, sizeof(ntp_host_), "%s", next);
+#if defined(ARDUINO)
+  if (owned_ntp_) {
+    owned_ntp_.reset(new ESP32NtpClientAdapter(ntp_host_, public_ntp_backup_));
+    ntp_ = owned_ntp_.get();
+    ntp_->Begin();
+    if (WiFi.status() == WL_CONNECTED) configTime(0, 0, ntp_host_[0] ? ntp_host_ : "pool.ntp.org",
+        public_ntp_backup_ ? "pool.ntp.org" : nullptr, nullptr);
+    RequestSyncNow(GetNowMs());
+  }
+#endif
 }
 
 void TimeService::Loop(Core::Context& ctx, uint32_t now_ms) {

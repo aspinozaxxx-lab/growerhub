@@ -17,7 +17,7 @@ namespace Services {
 class ESP32NtpClientAdapter : public INtpClient {
  public:
   // Konstruktor s neobyazatelnym serverom.
-  explicit ESP32NtpClientAdapter(const char* server = nullptr);
+  explicit ESP32NtpClientAdapter(const char* server = nullptr, bool public_backup = false);
   // Inicializaciya vnutrennego sostoyaniya.
   bool Begin() override;
   // Odin sinhronnyy zapros NTP s tajmautom.
@@ -32,6 +32,7 @@ class ESP32NtpClientAdapter : public INtpClient {
   const char* ResolveServer(const char* candidate) const;
 
   const char* server_;
+  bool public_backup_;
   std::time_t last_sync_utc_;
   bool has_fresh_;
   bool in_progress_;

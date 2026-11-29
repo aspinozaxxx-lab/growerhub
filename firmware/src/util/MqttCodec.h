@@ -23,7 +23,8 @@ enum class CommandType : uint8_t {
   kPumpStart = 1, // Start nasosa.
   kPumpStop = 2, // Stop nasosa.
   kReboot = 3, // Reboot ustroistva.
-  kOta = 4 // Obnovlenie proshivki.
+  kOta = 4, // Obnovlenie proshivki.
+  kBrokerPolicy = 5
 };
 
 enum class ParseError : uint8_t {
@@ -40,6 +41,8 @@ struct Command {
   CommandType type;
   // Dlitelnost dlya komandy start.
   uint32_t duration_s;
+  uint32_t policy_revision;
+  char broker_mode[16];
   // Correlation ID komandy.
   char correlation_id[kCorrelationIdMax];
   // HTTPS URL binarnika OTA.

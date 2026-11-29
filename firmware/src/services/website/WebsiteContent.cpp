@@ -22,6 +22,11 @@ static const char kWebHtml[] =
     "<div class=\"status-line\">{{WIFI_STATUS_LINE}}</div>"
     "<div class=\"status-line\">{{MQTT_STATUS_LINE}}</div>"
     "</div>"
+    "<section><h2>Сервер GrowerHub</h2>"
+    "<p>Для смены сервера войдите в персональную сеть Grovika с паролем владельца. Пароль можно получить по USB командой <code>GH OWNER</code>.</p>"
+    "<label for=\"broker-file\">Профиль с локального сервера</label><input id=\"broker-file\" type=\"file\" accept=\".json\"/>"
+    "<button type=\"button\" id=\"broker-install\">Применить профиль</button>"
+    "<button type=\"button\" id=\"broker-cloud\">Вернуть в облако</button><p id=\"broker-result\" role=\"status\"></p></section>"
     "<form id=\"net-form\">"
     "<label for=\"ssid\">Имя сети (SSID)</label>"
     "<input id=\"ssid\" name=\"ssid\" maxlength=\"32\" autocomplete=\"off\"/>"
@@ -41,9 +46,9 @@ static const char kWebHtml[] =
     "</html>";
 
 static const char kWebCss[] =
-    "html, body { height: 100%; }\n"
+    "* { box-sizing: border-box; } html, body { min-height: 100%; }\n"
     "body { margin: 0; font-family: \"Trebuchet MS\", \"Segoe UI\", sans-serif; "
-    "font-size: 200%; background: #f0f4f6; color: #1b1b1b; }\n"
+    "font-size: clamp(1rem, 2.4vw, 1.25rem); line-height: 1.45; background: #f0f4f6; color: #1b1b1b; }\n"
     ".wrap { min-height: 100%; display: flex; align-items: center; justify-content: center; "
     "padding: 1.5rem; }\n"
     ".card { width: 100%; max-width: 560px; background: #ffffff; border: 2px solid #1b1b1b; "
@@ -67,6 +72,9 @@ static const char kWebCss[] =
     ".net-del { font-size: 0.8em; padding: 0.3rem 0.6rem; background: #f2b6b6; border: 2px solid #1b1b1b; }\n";
 
 static const char kWebJs[] =
+    "async function brokerAction(path, body){const el=document.getElementById('broker-result');try{const r=await fetch('/api/broker/'+path,{method:'POST',headers:{'X-Grovika-Setup':'1','Content-Type':'text/plain'},body});el.textContent=await r.text()}catch{el.textContent='Связь с устройством потеряна. Обновите страницу и проверьте режим.'}}\n"
+    "document.getElementById('broker-install').onclick=async()=>{const file=document.getElementById('broker-file').files[0];if(!file||file.size>=4608){document.getElementById('broker-result').textContent='Выберите файл профиля Grovika.';return}await brokerAction('profile',await file.text())};\n"
+    "document.getElementById('broker-cloud').onclick=()=>{if(confirm('Перевести эту Grovika на облачный MQTT и завершить локальную привязку?'))brokerAction('mode','cloud')};\n"
     "const form = document.getElementById('net-form');\n"
     "const ssidInput = document.getElementById('ssid');\n"
     "const passInput = document.getElementById('password');\n"
