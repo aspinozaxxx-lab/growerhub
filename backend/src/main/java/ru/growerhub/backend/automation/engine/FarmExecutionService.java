@@ -117,12 +117,14 @@ public class FarmExecutionService {
         for (var row : pendingRows(f)) row.status = "superseded";
         byte[] bytes = new byte[32]; random.nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        targets.deleteAll(targets.findByFarmId(id).stream().filter(r->!ownedRoutes.contains(r.topicBase)).toList());
         for (String topic : ownedRoutes) {
             var route = targets.findById(topic).orElseGet(FarmExecutionTargetEntity::new);
             if (route.farmId != null && route.farmId != id) throw conflict("Координатор или Grovika уже переданы другой ферме");
             route.topicBase = topic; route.farmId = id; targets.save(route);
         }
         f.generation = UUID.randomUUID(); f.linkHash = digest(token); f.lastContact = null;
+        f.checkpoint=null; f.settingsBase=null; f.settingsConflicts=null;
         f.pairingCodeHash=null; f.pairingCodeUntil=null;
         return new Pairing(id, f.generation, token);
     }
@@ -162,6 +164,7 @@ public class FarmExecutionService {
         var f = record(id);
         if (!"unassigned".equals(f.authority) && !f.generation.equals(p.generation()))
             throw conflict("Сначала завершите возврат этой фермы в облако");
+        if (!f.generation.equals(p.generation())) { f.checkpoint=null; f.settingsBase=null; f.settingsConflicts=null; }
         f.generation = p.generation(); f.linkHash = digest(p.token()); f.nodeToken = p.token();
         return view(f);
     }
@@ -373,8 +376,13 @@ public class FarmExecutionService {
         return (local.enabled() ? "local" : "cloud").equals(f.authority);
     }
     public void publish(String topic, Runnable action) {
-        if (topic == null || local.observeOnly() || paused() || !farms.lockTarget(topic).map(this::canExecute).orElse(!local.enabled()))
-            throw conflict("Команды этому оборудованию передаёт другой исполнитель");
+        publish(topic,null,action);
+    }
+    public void publish(String topic,java.util.function.BooleanSupplier fallbackStop,Runnable action) {
+        if (topic==null || local.observeOnly() || paused()) throw conflict("Исполнение на этом сервере остановлено");
+        boolean allowed=farms.lockTarget(topic).map(f -> canExecute(f) || (fallbackStop!=null && !local.enabled()
+                && "local".equals(f.authority) && "reliability".equals(f.mode) && fallbackStop.getAsBoolean())).orElse(!local.enabled());
+        if (!allowed) throw conflict("Команды этому оборудованию передаёт другой исполнитель");
         action.run();
     }
     public void enroll(String topic,Runnable action) {

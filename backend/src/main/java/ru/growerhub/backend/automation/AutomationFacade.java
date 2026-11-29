@@ -449,6 +449,15 @@ public class AutomationFacade {
         return execution.recover(id,user,request);
     }
     @Transactional
+    public void publishPumpStop(String device,Runnable publish) {
+        execution.publish("gh/dev/"+device+"/cmd",()->{
+            var status=deviceFacade.getFirmwareStatus(device);
+            var shadow=deviceFacade.getShadowState(device);
+            return status!=null && status.online() && shadow!=null && "reliability".equals(shadow.brokerMode())
+                    && "cloud".equals(shadow.brokerRoute());
+        },publish);
+    }
+    @Transactional
     public void publishForExecutor(String topic, Runnable publish) {
         execution.publish(topic,publish);
     }

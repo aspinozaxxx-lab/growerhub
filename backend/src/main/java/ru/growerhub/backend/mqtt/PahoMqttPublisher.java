@@ -54,7 +54,10 @@ public class PahoMqttPublisher implements MqttPublisher, SmartLifecycle {
             throw new IllegalStateException("MQTT client is not connected");
         }
         String topic = "gh/dev/" + deviceId + "/cmd";
-        automation.publishForExecutor(topic, () -> publishSerialized(topic, cmd, 1, false));
+        Runnable send=() -> publishSerialized(topic,cmd,1,false);
+        if (cmd instanceof ru.growerhub.backend.mqtt.model.CmdPumpStop stop && "pump.stop".equals(stop.type()))
+            automation.publishPumpStop(deviceId,send);
+        else automation.publishForExecutor(topic,send);
     }
 
     @Override
