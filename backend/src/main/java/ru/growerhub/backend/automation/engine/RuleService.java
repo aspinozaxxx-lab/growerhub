@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import ru.growerhub.backend.automation.AutomationFacade;
 import ru.growerhub.backend.automation.contract.AutomationData.*;
 import ru.growerhub.backend.automation.contract.RuleData.*;
+import ru.growerhub.backend.automation.contract.ControlData;
 import ru.growerhub.backend.automation.jpa.*;
 import ru.growerhub.backend.common.config.automation.RuleSettings;
 import ru.growerhub.backend.common.contract.*;
@@ -331,10 +332,79 @@ public class RuleService {
     private void fixedWarnings(List<ScenarioConfig> configs, List<ScenarioState> states, FarmsOverview farms, Map<Integer, String> warnings) {
         for (var config : configs) if (config.enabled()) {
             var state = states.stream().filter(s -> s.scenarioType().equals(config.scenarioType())).findFirst().orElse(null);
-            String issue = config.readiness() != null && !config.readiness().ready() ? config.readiness().reason()
-                    : state != null && Set.of("stale", "unready").contains(state.status()) ? state.unavailableReason() : null;
-            if (issue != null) for (var id : fixedWrites(config, farms)) warnings.putIfAbsent(id, scenarioName(config.scenarioType()) + ": " + issue);
+            var targets = fixedWrites(config, farms);
+            for (var r : allResources(farms)) if (targets.contains(r.id())) {
+                String issue = fixedInputIssue(config, state, farms, r);
+                if (issue != null) warnings.putIfAbsent(r.id(), scenarioName(config.scenarioType()) + ": " + issue);
+            }
         }
+    }
+
+    private String fixedInputIssue(ScenarioConfig config, ScenarioState state, FarmsOverview farms, ResourceBinding resource) {
+        if ("BOX_CLIMATE".equals(config.scenarioType()) && "humidity".equals(config.config().get("exhaust_mode"))) {
+            var zone = farms.farms().stream().flatMap(f -> f.greenhouses().stream()).filter(g -> g.id().equals(config.scopeId())).findFirst().orElse(null);
+            boolean fan = "EXHAUST_SWITCH".equals(resource.role());
+            boolean thermalConfigured = zone != null && zone.slots().stream().anyMatch(r -> Set.of("AIR_TEMPERATURE_SENSOR", "AC_SWITCH").contains(r.role()))
+                    || state != null && state.acRequestActive();
+            if (!fan && !thermalConfigured) return null;
+            var output = config.readiness() == null ? null : config.readiness().outputs().get(fan ? "EXHAUST_SWITCH" : "COOLING_REQUEST");
+            if (output != null && !output.ready()) return output.reason();
+            var reason = state == null || state.runtime() == null ? null : state.runtime().get(fan ? "exhaust_unavailable_reason" : "cooling_unavailable_reason");
+            return reason == null ? null : reason.toString();
+        }
+        return config.readiness() != null && !config.readiness().ready() ? config.readiness().reason()
+                : state != null && Set.of("stale", "unready").contains(state.status()) ? state.unavailableReason() : null;
+    }
+
+    public Map<Integer, List<ControlData.Source>> configuredControlSources(AuthenticatedUser user) {
+        var snapshot = snapshot(user); var result = new LinkedHashMap<Integer, List<ControlData.Source>>();
+        var available = snapshot.context().resources();
+        for (var row : rules.findByUserIdOrderByUpdatedAtDesc(user.id())) {
+            var d = definition(row.definitionJson);
+            boolean enabled = row.enabled && snapshot.areas().getOrDefault(area(d), false);
+            var decision = enabled ? evaluator.conditions(d, snapshot.context(), (ObjectNode) read(row.runtimeJson)) : null;
+            String state = !enabled ? "disabled" : !decision.valid() ? "unavailable" : "idle";
+            String reason = !row.enabled ? "Сценарий выключен" : !enabled ? "Ферма или теплица выключена"
+                    : !decision.valid() || !decision.value() ? decision.reason() : "Ожидает очередного запуска";
+            var source = new ControlData.Source("rule", row.id.toString(), d.name(), d.scopeType(), d.scopeId(),
+                    controlScopeName(snapshot.farms(), d.scopeType(), d.scopeId()), enabled, state, reason);
+            for (var id : writes(d)) if (available.containsKey(id)) result.computeIfAbsent(id, ignored -> new ArrayList<>()).add(source);
+        }
+        for (var farm : snapshot.farms().farms()) {
+            configuredFixedSources(farm.scenarios(), farm.states(), farm.enabled(), snapshot.farms(), result);
+            for (var zone : farm.greenhouses()) configuredFixedSources(zone.scenarios(), zone.states(), farm.enabled() && zone.enabled(), snapshot.farms(), result);
+        }
+        result.replaceAll((id, sources) -> List.copyOf(sources));
+        return Map.copyOf(result);
+    }
+
+    private void configuredFixedSources(List<ScenarioConfig> configs, List<ScenarioState> states, boolean areaEnabled,
+            FarmsOverview farms, Map<Integer, List<ControlData.Source>> result) {
+        for (var config : configs) {
+            var state = states.stream().filter(s -> s.scenarioType().equals(config.scenarioType())).findFirst().orElse(null);
+            var ids = fixedWrites(config, farms);
+            for (var r : allResources(farms)) if (ids.contains(r.id())) {
+                boolean enabled = config.enabled() && areaEnabled;
+                String issue = fixedInputIssue(config, state, farms, r);
+                String reason = !config.enabled() ? "Сценарий выключен" : !areaEnabled ? "Ферма или теплица выключена"
+                        : issue != null ? issue : "Сейчас нет требования к этому каналу";
+                result.computeIfAbsent(r.id(), ignored -> new ArrayList<>()).add(new ControlData.Source("scenario",
+                        config.scopeType() + ":" + config.scopeId() + ":" + config.scenarioType(), scenarioName(config.scenarioType()),
+                        config.scopeType(), config.scopeId(), controlScopeName(farms, config.scopeType(), config.scopeId()),
+                        enabled, !enabled ? "disabled" : issue != null ? "unavailable" : "idle", reason));
+            }
+        }
+    }
+
+    private List<ResourceBinding> allResources(FarmsOverview farms) {
+        return farms.farms().stream().flatMap(f -> Stream.concat(f.slots().stream(), f.greenhouses().stream().flatMap(g -> g.slots().stream()))).toList();
+    }
+    private String controlScopeName(FarmsOverview farms, String scope, Integer id) {
+        for (var farm : farms.farms()) {
+            if ("ROOM".equals(scope) && farm.id().equals(id)) return farm.name();
+            for (var zone : farm.greenhouses()) if ("BOX".equals(scope) && zone.id().equals(id)) return farm.name() + " / " + zone.name();
+        }
+        return "Область недоступна";
     }
     private void resumeControl(RuleRunEntity run, AuthenticatedUser user) {
         var demand = controls.findExecution(executionKey(run), user); run.leasedUntil = null;

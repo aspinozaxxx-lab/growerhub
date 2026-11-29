@@ -608,6 +608,36 @@ class AssistantIntegrationTest extends IntegrationTestBase {
                 .isInstanceOf(ru.growerhub.backend.common.contract.DomainException.class);
         assertThat(journal.listEntries(id, user)).isEmpty(); assertThat(jdbc.queryForObject("select count(*) from assistant_proposals", Integer.class)).isZero();
     }
+    @Test void publicAndPersonalAssistantUseAllowedFarmReportCandidatesAndConfirmSingleRoleOnce() {
+        for (var account : List.of(first, owner)) {
+            var user = principal(account); int zoneId = plantZone(user, "Каталог " + account.getId());
+            var device = ru.growerhub.backend.device.jpa.DeviceEntity.create(); device.setUserId(account.getId());
+            device.setDeviceId("assistant-slot-" + account.getId()); device.setName("Мой датчик"); devices.save(device);
+            var sensor = ru.growerhub.backend.sensor.jpa.SensorEntity.create(); sensor.setDeviceId(device.getId());
+            sensor.setType(ru.growerhub.backend.sensor.contract.SensorType.AIR_TEMPERATURE); sensor.setChannel(0); sensor.setDetected(true); sensors.save(sensor);
+            UUID chat = create(account); send(account, chat);
+            String provider = account.getId().equals(owner.getId()) ? "codex" : "deepseek";
+            var work = advisor.claimAssistantWork(provider); assertThat(work.provider()).isEqualTo(provider);
+            var report = assistantTool(work, "ordinary-report", "gh_farm_report", Map.of());
+            assertThat(report.path("farms").isArray()).isTrue();
+            var options = assistantTool(work, "slot-catalog", "gh_farm_report", Map.of("scopeType", "BOX", "scopeId", zoneId, "role", "AIR_TEMPERATURE_SENSOR"));
+            assertThat(options.path("scopeName").asText()).isEqualTo("Каталог " + account.getId());
+            var slot = java.util.stream.StreamSupport.stream(options.path("candidates").spliterator(), false)
+                    .filter(c -> c.path("slot").path("native_sensor_id").asInt()==sensor.getId()).findFirst().orElseThrow().path("slot");
+            var proposal = assistantTool(work, "slot-proposal", "gh_prepare_change", Map.of("kind", "slot", "payload", Map.of("scopeType", "BOX", "scopeId", zoneId, "slot", slot)));
+            assertThat(automation.getFarmsOverview(user).farms().stream().flatMap(f -> f.greenhouses().stream()).filter(g -> g.id().equals(zoneId)).findFirst().orElseThrow().slots()).isEmpty();
+            assertThat(proposal.path("kind").asText()).isEqualTo("slot");
+            assertThat(proposal.path("payload").path("preview").path("scopeName").asText()).isEqualTo("Каталог " + account.getId());
+            assertThatThrownBy(() -> advisor.confirmAssistantProposal(UUID.fromString(proposal.path("id").asText()), new Confirm(proposal.path("revision").asText()), principal(other), false)).isInstanceOf(ru.growerhub.backend.common.contract.DomainException.class);
+            var applied = applyChange(proposal, user); advisor.applyAssistantProposal(applied.id());
+            var assigned = automation.getFarmsOverview(user).farms().stream().flatMap(f -> f.greenhouses().stream()).filter(g -> g.id().equals(zoneId)).findFirst().orElseThrow().slots();
+            assertThat(assigned).singleElement().satisfies(r -> assertThat(r.nativeSensorId()).isEqualTo(sensor.getId()));
+            assertThatThrownBy(() -> automation.slotOptions(principal(other), "BOX", zoneId, "AIR_TEMPERATURE_SENSOR")).isInstanceOf(ru.growerhub.backend.common.contract.DomainException.class);
+            advisor.finishAssistantWork(work.id(), work.lease(), new Outcome("completed", "Назначение проверено", 500, 30, true, null));
+            automation.deleteGreenhouse(user, zoneId); sensors.delete(sensor); devices.delete(device);
+        }
+    }
+
     private int plantZone(AuthenticatedUser user, String name) {
         int farm = automation.createUserFarm(user, new ru.growerhub.backend.automation.contract.AutomationData.SaveRoomRequest(name + " ферма", true)).farms().stream().filter(f -> f.name().equals(name + " ферма")).findFirst().orElseThrow().id();
         return automation.createGreenhouse(user, farm, new ru.growerhub.backend.automation.contract.AutomationData.SaveBoxRequest(name, true)).farms().stream()

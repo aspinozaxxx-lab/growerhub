@@ -128,6 +128,7 @@ function AppAutomations() {
             </header>
             <fieldset disabled={Boolean(busy)}>
               <ClimateScenarioFields config={automation.configFor(selected, CLIMATE)}
+                readiness={selected.readiness?.[CLIMATE]} runtime={selected.states?.find(state => state.scenario_type === CLIMATE)?.runtime}
                 onChange={(field, value) => automation.patchConfig(selected, CLIMATE, { [field]: value })} />
             </fieldset>
             <footer><Button type="submit" variant="secondary" size="sm" disabled={Boolean(busy) || !automation.isDirty(selected, CLIMATE)}
@@ -252,7 +253,9 @@ function AppAutomations() {
               </button><ScenarioSwitch greenhouse={selected} type={CLIMATE} automation={automation} /></header>
               <button type="button" className="automations-compact-values automations-compact-values--climate" onClick={() => setEditorType(CLIMATE)}
                 aria-label={t('Настроить климат: {{name}}', { name: selected.name })}>
-                <span><small>{t('Обдув · вкл / выкл')}</small><strong>&gt; {display(climate.max_c)}° / &lt; {display(climate.exhaust_off_below_c)}°</strong></span>
+                <span><small>{t('Обдув · вкл / выкл')}</small><strong>{climate.exhaust_mode === 'humidity'
+                  ? <>&gt; {display(climate.exhaust_humidity_above_percent)}% · {t('Влажность воздуха')}</>
+                  : <>&gt; {display(climate.max_c)}° / &lt; {display(climate.exhaust_off_below_c)}°</>}</strong></span>
                 <span><small>{t('Охлаждение · запрос / снять')}</small><strong>&gt; {display(climate.ac_request_above_c)}° / &lt; {display(climate.ac_clear_below_c)}°</strong></span>
               </button>
               <SettingsState greenhouse={selected} type={CLIMATE} automation={automation} pendingOnly />

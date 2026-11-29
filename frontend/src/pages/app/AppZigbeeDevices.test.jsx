@@ -11,6 +11,8 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchFarmsOverview, setZigbeeProperty } from '../../api/selfService';
 import AppZigbeeDevices from './AppZigbeeDevices';
+import { fetchResourceControls, setResourceControl } from '../../api/automationControl';
+vi.mock('../../api/automationControl', () => ({ fetchResourceControls: vi.fn(), setResourceControl: vi.fn(), releaseResourceControl: vi.fn(), setResourceControlPolicy: vi.fn() }));
 
 vi.mock('../../api/selfService', () => ({
   fetchFarmsOverview: vi.fn(),
@@ -79,6 +81,7 @@ const overview = {
 describe('AppZigbeeDevices', () => {
   beforeEach(() => {
     fetchFarmsOverview.mockResolvedValue(overview);
+    fetchResourceControls.mockResolvedValue([]);
     setZigbeeProperty.mockResolvedValue({});
   });
 
@@ -87,6 +90,24 @@ describe('AppZigbeeDevices', () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.clearAllMocks();
+  });
+
+  it('shows configured idle scenarios next to active demands on the equipment card without sending commands', async () => {
+    const data = structuredClone(overview);
+    data.farms[0].greenhouses[0].slots.push({ id: 11, role: 'EXHAUST_SWITCH', source_type: 'ZIGBEE_DEVICE', zigbee_coordinator_id: 'coordinator-1', zigbee_ieee_address: '0x01', label: 'Вентилятор', ready: true });
+    fetchFarmsOverview.mockResolvedValue(data);
+    fetchResourceControls.mockResolvedValue([{ resourceId: 11, sourceType: 'scenario', sourceId: 'BOX:2:BOX_CLIMATE', sourceName: 'Климат', status: 'active', actualValue: 'ON', desiredValue: 'ON', priority: 10,
+      selectionReason: 'Наибольший приоритет среди актуальных требований', sources: [
+        { sourceType: 'rule', sourceId: 'pulse-rule', sourceName: '3 минуты при свете', scopeName: 'Теплица 2', enabled: true, state: 'idle', reason: 'Ожидает очередного запуска' },
+        { sourceType: 'scenario', sourceId: 'BOX:2:BOX_CLIMATE', sourceName: 'Климат', scopeName: 'Теплица 2', enabled: true, state: 'idle', reason: 'Сейчас нет требования к этому каналу' },
+      ], demands: [{ id: 'humidity', sourceType: 'scenario', sourceId: 'BOX:2:BOX_CLIMATE', sourceName: 'Климат', priority: 10, desiredValue: 'ON', reason: 'Влажность воздуха 75% выше порога 60%', status: 'active' }] }]);
+    render(<MemoryRouter><AppZigbeeDevices embedded /></MemoryRouter>);
+    expect(await screen.findByRole('link', { name: '3 минуты при свете' })).toHaveAttribute('href', '/app/automations/?rule=pulse-rule');
+    expect(screen.getByText('Ожидает очередного запуска')).toBeInTheDocument();
+    expect(screen.getByText('Запрашивает: Включено')).toBeInTheDocument();
+    expect(screen.getByText(/Наибольший приоритет среди актуальных требований/)).toHaveTextContent('10');
+    expect(fetchResourceControls).toHaveBeenCalledTimes(1);
+    expect(setZigbeeProperty).not.toHaveBeenCalled(); expect(setResourceControl).not.toHaveBeenCalled();
   });
 
   it('klapan ne zapuskaetsya obshchim ON a zakrytie ostayotsya dostupnym', async () => {

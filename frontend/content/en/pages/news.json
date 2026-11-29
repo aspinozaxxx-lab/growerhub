@@ -12,6 +12,7 @@
     "article_update": "Guide update"
   },
   "entries": [
+    {"id":"shared-airflow-and-assistant-role-assignment","published_at":"2026-11-29","kind":"feature","article_id":"odna-rozetka-dva-scenariya-obduva","preview_position":"50% 50%"},
     {"id":"grovika-local-broker-recovery","published_at":"2026-11-29","kind":"feature","article_id":"grovika-lokalnyy-server-i-vozvrat-v-oblako","preview_position":"50% 50%"},
     {"id": "pair-zigbee-device-from-coordinator", "published_at": "2026-11-29", "kind": "feature", "article_id": "dobavit-zigbee-ustroystvo-cherez-koordinator", "preview_position": "50% 50%"},
     {"id": "codex-update-preflight-fix", "published_at": "2026-11-16", "kind": "fix", "text": "Fixed server Codex updates from settings. If a check stops the update, the interface explains the reason and keeps the previous version."},

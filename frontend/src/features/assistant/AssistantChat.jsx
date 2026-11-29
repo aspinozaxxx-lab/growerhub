@@ -12,6 +12,7 @@ import { careAction } from '../care/careModel';
 import { formatDateTimeDDMMYYYY } from '../../utils/formatters';
 import { getPlantAvatarOptions } from '../../domain/plants';
 import { getCurrentLocale } from '../../locales/i18n';
+import { SLOT_ROLE_LABELS } from '../farm/farmModel';
 import './assistant.css';
 
 const status = { queued: 'В очереди', running: 'Думаю…', completed: 'Готово', incomplete: 'Ответ остановлен на лимите', failed: 'Ответ недоступен', uncertain: 'Результат неизвестен', cancelled: 'Остановлено', pending: 'Ждёт подтверждения', confirmed: 'Подтверждено', applying: 'Применяется', applied: 'Изменение применено', stale: 'Настройки изменились', rejected: 'Отклонено', expired: 'Предложение устарело' };
@@ -28,13 +29,20 @@ function Proposal({ item, onAction, busy }) {
   const p = item.payload || {};
   const plantId = item.kind === 'plant' ? item.result?.id : item.kind === 'care' ? item.result?.entry?.plantId : null;
   return <section className="assistant-proposal">
-    <strong>{item.title}</strong>
+    <strong>{item.kind === 'slot' && p.preview?.afterLabel ? t('Назначить устройство: {{name}}', { name: p.preview.afterLabel }) : item.title}</strong>
     {item.kind === 'device' && <p>{p.type === 'water' ? `${t('Полив')}: ${p.durationSeconds} ${t('с')}` : `${t('Состояние')}: ${p.value}`}</p>}
     {item.kind === 'device' && p.type === 'set' && p.ttlSeconds > 0 && <p>{p.ttlSeconds % 60 === 0
       ? t('Ручное управление на {{minutes}} мин', { minutes: p.ttlSeconds / 60 })
       : t('Ручное управление на {{seconds}} с', { seconds: p.ttlSeconds })}</p>}
     {item.kind === 'reminder' && <p>{p.title} · {p.dueAt} UTC</p>}
     {item.kind === 'plant' && <PlantChange payload={p} />}
+    {item.kind === 'slot' && <div className="assistant-change-summary"><dl>
+      <div><dt>{t(p.scopeType === 'ROOM' ? 'Ферма' : 'Теплица')}</dt><dd>{p.preview?.farmName}{p.scopeType === 'BOX' ? ` / ${p.preview?.scopeName}` : ''}</dd></div>
+      <div><dt>{t('Роль')}</dt><dd>{t(SLOT_ROLE_LABELS[p.preview?.role] || p.preview?.role)}</dd></div>
+      <div><dt>{t('Устройство')}</dt><dd>{p.preview?.beforeLabel || t('Не назначено')} → {p.preview?.afterLabel}</dd></div>
+    </dl>{p.preview?.movedFrom?.length > 0 && <><p>{t('Переназначение из:')}</p><ul>{p.preview.movedFrom.map(from => <li key={from.bindingId}>
+      {from.farmName}{from.scopeType === 'BOX' ? ` / ${from.scopeName}` : ''} · {t(SLOT_ROLE_LABELS[from.role] || from.role)}
+    </li>)}</ul></>}<small>{t('Остальные назначения сохранятся. Сценарии области смогут использовать выбранное устройство.')}</small></div>}
     {item.kind === 'care' && <div className="assistant-change-summary"><p><strong>{p.plantName}</strong> · {t(careAction(p.action)[1])}</p>
       {p.eventAt && <p>{formatDateTimeDDMMYYYY(p.eventAt)}</p>}<p>{p.text}</p>
       {p.photoIds?.length > 0 && <><p>{t('Фото в журнал: {{count}}', { count: p.photoIds.length })}</p><div className="assistant-photos">{p.photoIds.map(id => <Photo key={id} id={id} />)}</div></>}
@@ -46,6 +54,7 @@ function Proposal({ item, onAction, busy }) {
     {item.kind === 'scenario' && <details><summary>{t('Настройки сценария')}</summary><dl>{Object.entries(p.config || {}).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{String(v)}</dd></div>)}</dl></details>}
     <p role="status">{t(item.kind === 'feature_request' && item.status === 'applied' ? 'Запрос передан команде GrowerHub на рассмотрение.' : item.kind === 'device' && item.status === 'applied' ? 'Команда передана устройству. Фактическое состояние смотрите на ферме.' : status[item.status] || item.status)}</p>
     {item.kind === 'rule' && item.status === 'applied' && item.result?.id && <Link className="gh-btn gh-btn--secondary" to={`/app/automations/?rule=${encodeURIComponent(item.result.id)}`}>{t('Открыть сценарий')}</Link>}
+    {item.kind === 'slot' && item.status === 'applied' && <Link className="gh-btn gh-btn--secondary" to="/app/farm/">{t('Открыть конструктор')}</Link>}
     {plantId && item.status === 'applied' && <Link className="gh-btn gh-btn--secondary" to={`/app/plants/${encodeURIComponent(plantId)}/journal/`}>{t('Открыть журнал растения')}</Link>}
     {item.status === 'pending' && <div className="assistant-actions"><Button variant="primary" disabled={busy} onClick={() => onAction(item, false)}>{t(item.kind === 'feature_request' ? 'Отправить запрос' : 'Подтвердить')}</Button><Button disabled={busy} onClick={() => onAction(item, true)}>{t(item.kind === 'feature_request' ? 'Не отправлять' : 'Не применять')}</Button></div>}
   </section>;

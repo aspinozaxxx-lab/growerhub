@@ -12,11 +12,13 @@ public final class ControlData {
     public record Demand(UUID id, int revision, String sourceType, String sourceId, String sourceName, String reason,
             int priority, Object desiredValue, LocalDateTime requestedAt, LocalDateTime confirmedAt,
             LocalDateTime expiresAt, long remainingSeconds, String status, String error) {}
+    public record Source(String sourceType, String sourceId, String sourceName, String scopeType, Integer scopeId,
+            String scopeName, boolean enabled, String state, String reason) {}
     public record Status(Integer resourceId, String sourceType, String sourceId, String sourceName, String reason,
             Integer priority, Object desiredValue, LocalDateTime requestedAt, LocalDateTime confirmedAt,
             LocalDateTime expiresAt, long remainingSeconds, String status, Object actualValue,
             LocalDateTime actualAt, boolean actualConfirmed, String error, List<Demand> demands,
-            Policy policy, String warning) {}
+            Policy policy, String warning, List<Source> sources, String selectionReason) {}
     public record Step(UUID channelId, int revision, UUID commandId, AuthenticatedUser user,
             UUID coordinatorId, String ieeeAddress, String property, Object value) {}
 }

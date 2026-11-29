@@ -49,18 +49,19 @@ public class AssistantTools {
 
     public List<Map<String, Object>> catalog(AuthenticatedUser user) {
         var result = new ArrayList<>(List.of(
-            tool("gh_farm_report", "Своя ферма: устройства, показания, сценарии, растения. zoneName — одна теплица. Новое правило: gh_rule_details zoneName уже даёт отчёт и схему.", Map.of("zoneName", Map.of("type", "string")), List.of()),
+            tool("gh_farm_report", "Своя ферма; zoneName — одна теплица. scopeType+scopeId+role — candidates для назначения; slot копируй в kind=slot, placements — занятость. Неоднозначность уточняй.",
+                Map.of("zoneName", Map.of("type", "string"), "scopeType", Map.of("type", "string", "enum", List.of("ROOM", "BOX")), "scopeId", integer(), "role", Map.of("type", "string", "enum", List.of("AC_SWITCH", "AIR_TEMPERATURE_SENSOR", "AIR_HUMIDITY_SENSOR", "SOIL_MOISTURE_SENSOR", "LEAK_SENSOR", "EXHAUST_SWITCH", "LIGHT_SWITCH", "WATER_PUMP"))), List.of()),
             tool("gh_app_help", "Навигация: section — раздел, ruleId — ссылка на своё правило. Без section — список разделов. План и конфликты — gh_rule_details query.", Map.of("section", Map.of("type", "string", "enum", interfaceGuide.path("sections").properties().stream().map(Map.Entry::getKey).toList()), "ruleId", Map.of("type", "string")), List.of()),
-            tool("gh_plant_details", "Карточка, размещение, первая страница журнала и дела своего растения. ID растения возьми из gh_farm_report. Следующие страницы или поиск записей — gh_journal.", Map.of("plantId", integer()), List.of("plantId")),
+            tool("gh_plant_details", "Своё растение: карточка, размещение, журнал, дела. ID из отчёта; поиск и страницы — gh_journal.", Map.of("plantId", integer()), List.of("plantId")),
             tool("gh_journal", "Свой журнал с фото. Фильтры: plantId, query, action, from/until (ISO UTC), page с нуля. entryId — одна своя запись для исправления. Автоматический полив только читается.",
                 Map.of("plantId", integer(), "entryId", integer(), "query", Map.of("type", "string"), "action", Map.of("type", "string"), "from", Map.of("type", "string"), "until", Map.of("type", "string"), "page", Map.of("type", "integer", "minimum", 0)), List.of()),
-            tool("gh_resource_history", "История и энергопотребление своей розетки. hours — число часов", Map.of("resourceId", integer(), "hours", integer()), List.of("resourceId", "hours")),
-            tool("gh_sensor_history", "История своего датчика за hours часов (до 2160), resourceId из gh_farm_report. Сохранённые точки: учитывай пропуски, свежесть, калибровку почвы. Для сравнения вызови по каждому датчику.", Map.of("resourceId", integer(), "hours", integer()), List.of("resourceId", "hours")),
-            tool("gh_feature_requests", "Мои отправленные запросы на доработки и решения команды. page — страница с нуля.", Map.of("page", Map.of("type", "integer", "minimum", 0)), List.of()),
+            tool("gh_resource_history", "История своей розетки за hours часов.", Map.of("resourceId", integer(), "hours", integer()), List.of("resourceId", "hours")),
+            tool("gh_sensor_history", "Своя история датчика за hours≤2160 часов. resourceId из отчёта; учитывай пропуски, свежесть и калибровку почвы.", Map.of("resourceId", integer(), "hours", integer()), List.of("resourceId", "hours")),
+            tool("gh_feature_requests", "Свои заявки и решения. page с нуля.", Map.of("page", Map.of("type", "integer", "minimum", 0)), List.of()),
             tool("gh_rule_details", "query=название или ruleId: своё правило, план, даты, конфликты. Новое правило: zoneName даёт отчёт, схему и пример. {} — список и схема. scopeType=ROOM|BOX и scopeId — готовые сценарии.", Map.of("zoneName", Map.of("type", "string"), "query", Map.of("type", "string"), "ruleId", Map.of("type", "string"), "scopeType", Map.of("type", "string"), "scopeId", integer()), List.of()),
             tool("gh_validate_rule", "Проверка definition без карточки. Перед gh_prepare_change не нужен: он сам проверяет. payload — definition из gh_rule_details.", Map.of("payload", Map.of("type", "object")), List.of("payload")),
-            tool("gh_prepare_change", "Подготовить предложение, НЕ применяя его. kind=rule сам проверяет; отдельный gh_validate_rule не нужен. kind=plant: {operation:create|update,plantId?:number,fields:{name?,plantType?,strain?,growthStage?,description?,locationLabel?,avatarKey?:tomato|cucumber|strawberry|rosemary|basil|lettuce|pepper|petunia|pelargonium|monstera,avatarStage?:sprout|young|mature|peak,plantedAt?:ISO UTC,dateUnknown?:boolean},zoneId?:number|null}; zoneId — ID теплицы из gh_farm_report, null убирает размещение, отсутствие сохраняет прежнее. Для create обязательно fields.name, неизвестную дату не выдумывай. Картинка и avatarStage не меняют growthStage и автоматику; названия стадий есть в gh_plant_details.avatarOptions. kind=care: {plantId,entryId?:number,action,text,eventAt?:ISO UTC,photoIds?:UUID[]}; entryId исправляет ручную запись, иначе создаёт новую. Фото бери только из списка вложений этого разговора. action=watering|fertilizing|repotting|pruning|treatment|inspection|photo|note. reminder: {plantId,action,title,dueAt,repeatDays,repeatMode}; scenario: {scopeType:ROOM|BOX,scopeId,scenarioType,enabled,config}; rule: {ruleId?:UUID,revision?:number,enabled:boolean,definition:object из gh_rule_details}; device: {type:set|water,resourceId,value?:string,ttlSeconds?:integer (обязательно для set, явный срок ручного управления),durationSeconds?:integer (для water)}; feature_request: {title до 120 символов,description до 2000,benefit до 1000}. Человек подтверждает кнопкой. Чужие данные и владельца указывать нельзя.",
-                Map.of("kind", Map.of("type", "string", "enum", List.of("plant", "care", "reminder", "scenario", "rule", "device", "feature_request")), "payload", Map.of("type", "object")), List.of("kind", "payload"))));
+            tool("gh_prepare_change", "Только подготовка; применяет кнопка человека. payload по kind: slot:{scopeType:ROOM|BOX,scopeId,slot:точный кандидат gh_farm_report,reassign?:boolean}. rule:{ruleId?:UUID,revision?:number,enabled:boolean,definition:из gh_rule_details}; проверяется сам. scenario:{scopeType:ROOM|BOX,scopeId,scenarioType,enabled,config:дополнение текущих настроек}; BOX_CLIMATE: exhaust_mode=temperature|humidity, exhaust_humidity_above_percent=0..100; влажностный обдув независим от температурного охлаждения. plant:{operation:create|update,plantId?,zoneId?:number|null,fields:{name?,plantType?,strain?,growthStage?,description?,locationLabel?,plantedAt?:ISO UTC,dateUnknown?:boolean,avatarKey?:tomato|cucumber|strawberry|rosemary|basil|lettuce|pepper|petunia|pelargonium|monstera,avatarStage?:sprout|young|mature|peak}}; create требует name, неизвестную дату не выдумывай. zoneId=null снимает размещение, отсутствие сохраняет. Картинка не меняет growthStage. care:{plantId,entryId?,action,text,eventAt?:ISO UTC,photoIds?:UUID[]}; entryId исправляет ручную запись, без него создаёт. Фото только этого разговора. action=watering|fertilizing|repotting|pruning|treatment|inspection|photo|note. reminder:{plantId,action,title,dueAt,repeatDays,repeatMode}. device:{type:set|water,resourceId,value?,ttlSeconds?:integer (обязателен для set),durationSeconds?:integer (water)}. feature_request:{title до120,description до2000,benefit до1000}. Менять только своё; владельца не задавай.",
+                Map.of("kind", Map.of("type", "string", "enum", List.of("plant", "care", "reminder", "scenario", "rule", "device", "slot", "feature_request")), "payload", Map.of("type", "object")), List.of("kind", "payload"))));
         if (adminRead(user)) {
             result.add(tool("gh_admin_users", "Только для владельца-администратора: поиск аккаунтов по имени, email или ID. Без секретов. offset — смещение, до 20 записей.", Map.of("query", Map.of("type", "string", "maxLength", 100), "offset", Map.of("type", "integer", "minimum", 0)), List.of()));
             result.add(tool("gh_admin_user_report", "Только чтение данных выбранного пользователя: профиль, ферма, устройства, растения, сценарии. Не даёт права менять чужие данные.", Map.of("userId", integer()), List.of("userId")));
@@ -94,7 +95,9 @@ public class AssistantTools {
                         "startedDiary", accounts.stream().filter(u -> u.careStartedAt() != null).count(),
                         "publicAssistantConfigured", settings.publicEnabled(), "monthlyApiLimitUsd", settings.budget().monthMicros() / 1000000d));
             }
-            case "gh_farm_report" -> report(user, optionalText(input, "zoneName"));
+            case "gh_farm_report" -> input.has("scopeType") || input.has("scopeId") || input.has("role")
+                    ? json.valueToTree(automation.slotOptions(user, text(input, "scopeType"), id(input, "scopeId"), text(input, "role")))
+                    : report(user, optionalText(input, "zoneName"));
             case "gh_app_help" -> interfaceHelp(input, user);
             case "gh_feature_requests" -> json.valueToTree(requests.list(user, false, input.path("page").asInt(0)));
             case "gh_journal" -> {
@@ -277,6 +280,12 @@ public class AssistantTools {
     public Prepared prepare(String kind, JsonNode payload, AuthenticatedUser user) {
         if (payload == null || !payload.isObject() || payload.toString().length() > settings.maxToolResultChars()) throw bad("Неверное предложение");
         return switch (kind) {
+            case "slot" -> {
+                var preview = automation.previewSlotChange(user, slotChange(payload));
+                var shown = (com.fasterxml.jackson.databind.node.ObjectNode) payload.deepCopy();
+                shown.set("preview", json.valueToTree(preview));
+                yield new Prepared("Назначить устройство: " + preview.afterLabel() + " — «" + preview.scopeName() + "»", shown, preview.fingerprint());
+            }
             case "plant" -> preparePlant(payload, user);
             case "feature_request" -> {
                 var clean = requests.validate(payload, user);
@@ -311,13 +320,17 @@ public class AssistantTools {
                 yield new Prepared("Напомнить: " + command.title() + " — " + plant.name(), payload, fingerprint(plant));
             }
             case "scenario" -> {
-                scenarioSource(payload, user);
+                var current = scenarioSource(payload, user);
                 String type = text(payload, "scenarioType");
                 if (!Set.of("ROOM_CLIMATE", "BOX_CLIMATE", "LIGHT_SCHEDULE", "WATERING").contains(type)
                         || !payload.path("enabled").isBoolean() || !payload.path("config").isObject()) throw bad("Проверьте параметры сценария");
-                @SuppressWarnings("unchecked") Map<String, Object> config = json.convertValue(payload.get("config"), Map.class);
+                var config = new LinkedHashMap<String, Object>();
+                current.stream().filter(s -> s.scenarioType().equals(type)).findFirst().ifPresent(s -> config.putAll(s.config()));
+                @SuppressWarnings("unchecked") Map<String, Object> patch = json.convertValue(payload.get("config"), Map.class);
+                config.putAll(patch);
                 automation.previewScenario(user, text(payload, "scopeType"), id(payload, "scopeId"), new ScenarioConfigRequest(type, payload.get("enabled").asBoolean(), config));
-                yield new Prepared("Изменить сценарий «" + type + "»", payload, automation.scenarioFingerprint(text(payload, "scopeType"), id(payload, "scopeId"), user));
+                var shown = (com.fasterxml.jackson.databind.node.ObjectNode) payload.deepCopy(); shown.set("config", json.valueToTree(config));
+                yield new Prepared("Изменить сценарий «" + type + "»", shown, automation.scenarioFingerprint(text(payload, "scopeType"), id(payload, "scopeId"), user));
             }
             case "rule" -> {
                 UUID ruleId = payload.hasNonNull("ruleId") ? uuid(payload, "ruleId") : null;
@@ -358,6 +371,11 @@ public class AssistantTools {
         var prepared = prepare(kind, payload, user);
         if (!prepared.fingerprint().equals(expected)) throw new DomainException("conflict", "Настройки изменились. Попросите помощника подготовить новое предложение");
         return switch (kind) {
+            case "slot" -> {
+                var change = slotChange(payload);
+                automation.applySlotChange(user, change, expected);
+                yield json.valueToTree(Map.of("saved", true, "scopeType", change.scopeType(), "scopeId", change.scopeId(), "role", change.slot().role()));
+            }
             case "plant" -> {
                 var f = payload.path("fields"); Integer zone = payload.hasNonNull("zoneId") ? id(payload, "zoneId") : null;
                 yield json.valueToTree("create".equals(text(payload, "operation"))
@@ -393,6 +411,11 @@ public class AssistantTools {
             }
             default -> throw bad("Неподдерживаемое изменение");
         };
+    }
+    private SlotChange slotChange(JsonNode payload) {
+        if (!payload.path("slot").isObject() || payload.has("reassign") && !payload.path("reassign").isBoolean()) throw bad("Выберите устройство, роль и подтверждение переназначения");
+        try { return new SlotChange(text(payload, "scopeType"), id(payload, "scopeId"), json.treeToValue(payload.path("slot"), ResourceBindingRequest.class), payload.path("reassign").asBoolean()); }
+        catch (com.fasterxml.jackson.core.JsonProcessingException ex) { throw bad("Проверьте поля назначения устройства"); }
     }
     private UUID uuid(JsonNode node, String field) { try { return UUID.fromString(text(node, field)); } catch (IllegalArgumentException ex) { throw bad("Неверный идентификатор правила"); } }
     private Prepared preparePlant(JsonNode payload, AuthenticatedUser user) {

@@ -27,6 +27,8 @@ vi.mock('../../api/automationControl', () => ({ fetchResourceControls: vi.fn(asy
 let personalRules;
 
 const scenarioConfig = {
+  exhaust_mode: 'temperature',
+  exhaust_humidity_above_percent: 60,
   max_c: 28,
   exhaust_off_below_c: 27,
   ac_request_above_c: 29,
@@ -275,6 +277,25 @@ describe('AppAutomations', () => {
     render(<MemoryRouter><AppAutomations /></MemoryRouter>);
     expect(await screen.findByRole('switch', { name: 'Освещение: Рассада' })).toBeDisabled();
     expect(screen.getByRole('slider', { name: 'Начало освещения: Рассада' })).toBeEnabled();
+  });
+
+  it('saves humidity airflow through the ordinary climate editor and preserves independent cooling thresholds', async () => {
+    const payload = multiOverview();
+    payload.farms[0].greenhouses[0].scenarios[0].config.ac_request_above_c = 32;
+    payload.farms[0].greenhouses[0].scenarios[0].config.ac_clear_below_c = 29;
+    const saved = structuredClone(payload);
+    saved.farms[0].greenhouses[0].scenarios[0].config.exhaust_mode = 'humidity';
+    fetchFarmsOverview.mockResolvedValue(payload); replaceGreenhouseScenarios.mockResolvedValue(saved);
+    render(<MemoryRouter><AppAutomations /></MemoryRouter>);
+    fireEvent.change(await screen.findByLabelText('Обдув по'), { target: { value: 'humidity' } });
+    expect(screen.getByLabelText('Обдув при влажности строго выше, %')).toHaveValue(60);
+    expect(screen.getByLabelText('Запрос охлаждения выше, °C')).toHaveValue(32);
+    expect(screen.getByLabelText('Снять запрос ниже, °C')).toHaveValue(29);
+    expect(screen.queryByLabelText('Обдув включить выше, °C')).not.toBeInTheDocument();
+    expect(replaceGreenhouseScenarios).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить климат' }));
+    await waitFor(() => expect(replaceGreenhouseScenarios).toHaveBeenCalledWith(2, [{ scenario_type: 'BOX_CLIMATE', enabled: true,
+      config: { ...scenarioConfig, exhaust_mode: 'humidity', ac_request_above_c: 32, ac_clear_below_c: 29 } }]));
   });
 
   it('mobilnye paneli sohranyayut chernoviki pri zakrytii i vybere drugoj teplicy', async () => {
