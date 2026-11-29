@@ -12,6 +12,7 @@
     "article_update": "Guide update"
   },
   "entries": [
+    {"id":"local-growerhub-offline-operation","published_at":"2026-11-30","kind":"feature","article_id":"lokalnyy-growerhub-bez-interneta","preview_position":"50% 45%"},
     {"id":"shared-airflow-and-assistant-role-assignment","published_at":"2026-11-29","kind":"feature","article_id":"odna-rozetka-dva-scenariya-obduva","preview_position":"50% 50%"},
     {"id":"grovika-local-broker-recovery","published_at":"2026-11-29","kind":"feature","article_id":"grovika-lokalnyy-server-i-vozvrat-v-oblako","preview_position":"50% 50%"},
     {"id": "pair-zigbee-device-from-coordinator", "published_at": "2026-11-29", "kind": "feature", "article_id": "dobavit-zigbee-ustroystvo-cherez-koordinator", "preview_position": "50% 50%"},

@@ -35,18 +35,18 @@ public class FarmReleaseService {
         } catch (IOException e) { throw new DomainException("conflict","Не удалось прочитать состояние обновления"); }
     }
     public ObjectNode request(FarmExecutionEntity f,String action,String release,boolean online) {
-        if (!Set.of("check","download","install","cancel").contains(action)) throw new DomainException("bad_request","Выберите действие с обновлением");
-        if (Set.of("check","download").contains(action) && (!online || f.nodeToken==null))
+        if (!Set.of("check","download","update","install","cancel").contains(action)) throw new DomainException("bad_request","Выберите действие с обновлением");
+        if (Set.of("check","download","update").contains(action) && (!online || f.nodeToken==null))
             throw new DomainException("conflict","Для загрузки выпуска подключите аккаунт и включите обмен с облаком");
         var state=status();
-        if (Set.of("install","download").contains(action) && (release==null || !release.matches("[0-9a-f]{64}") ||
+        if (Set.of("install","download","update").contains(action) && (release==null || !release.matches("[0-9a-f]{64}") ||
                 !release.equals(state.path("availableId").asText()))) throw new DomainException("conflict","Проверьте доступную версию ещё раз");
         if ("install".equals(action) && !state.path("downloaded").asBoolean()) throw new DomainException("conflict","Сначала скачайте выпуск");
         if ("cancel".equals(action) && Set.of("installing","verifying","restoring").contains(state.path("stage").asText()))
             throw new DomainException("conflict","Установка уже началась");
         var queue=updater.resolve("requests");
         var body=json.createObjectNode().put("action",action).put("release",release).put("farm",f.farmId).put("generation",f.generation.toString());
-        if (Set.of("check","download").contains(action)) body.put("token",f.nodeToken);
+        if (Set.of("check","download","update").contains(action)) body.put("token",f.nodeToken);
         try {
             var tmp=Files.createTempFile(queue,".request-",".tmp");
             try {

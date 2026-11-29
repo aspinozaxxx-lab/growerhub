@@ -69,7 +69,7 @@ def capture(owner, farm, destination, kind):
         query = f"SELECT {','.join(fields.split())} FROM {table} WHERE {predicate} ORDER BY {fields.split()[0]}"
         pairs.append(f"'{table}',(SELECT coalesce(jsonb_agg(to_jsonb(rows)),'[]'::jsonb) FROM ({query}) rows)")
     query = CTE + " SELECT jsonb_build_object(" + ",\n".join(pairs) + ");"
-    result = subprocess.run(["psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-v", f"owner={owner}", "-v", f"farm={farm}", "-d", "growerhub"],
+    result = subprocess.run(["psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-v", f"owner={owner}", "-v", f"farm={farm}", "-d", os.environ.get("PGDATABASE","growerhub")],
                             input="BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\n" + query + "\nCOMMIT;", text=True,
                             encoding="utf-8", stdout=subprocess.PIPE, check=True, timeout=45)
     data = json.loads(result.stdout)
@@ -86,7 +86,7 @@ def capture(owner, farm, destination, kind):
     print(kind, hashlib.sha256(destination.read_bytes()).hexdigest())
 
 
-def restore(source):
+def restore(source, pairing=None):
     if source.stat().st_size > 128 * 1024 * 1024:
         raise ValueError("Снимок превышает допустимый размер")
     data = json.loads(source.read_text(encoding="utf-8"))
@@ -137,8 +137,19 @@ def restore(source):
         checksum = hashlib.sha256(source.read_bytes()).hexdigest()
         sql.extend([f"UPDATE farm_execution SET revision={int(data['revision'])},checkpoint='{checksum}' WHERE farm_id={farm};",
                     f"INSERT INTO farm_execution_targets(topic_base,farm_id) SELECT jsonb_array_elements_text(doc->'routes'),{farm} FROM farm_import ON CONFLICT DO NOTHING;"])
+    if pairing is not None:
+        import re
+        farm=int(data["farm"])
+        generation=uuid.UUID(pairing["generation"])
+        token=pairing["token"]
+        if kind!="observation" or farm!=pairing["farmId"] or re.fullmatch(r"[A-Za-z0-9_-]{43}",token) is None:
+            raise ValueError("Неверная привязка фермы")
+        hashed=hashlib.sha256(token.encode("ascii")).hexdigest()
+        sql.append(f"INSERT INTO farm_execution(farm_id,generation,authority,mode,revision,link_hash,node_token,report_due) VALUES({farm},'{generation}','unassigned','observation',0,'{hashed}','{token}',false);")
     sql.append("COMMIT;")
-    compose("exec", "-T", "db", "psql", "-Xq", "-U", "growerhub", "-d", "growerhub", "-v", "ON_ERROR_STOP=1",
+    settings=dict(line.split("=",1) for line in (cwd/".env").read_text().splitlines() if "=" in line)
+    database=settings.get("LOCAL_DATABASE_NAME","growerhub")
+    compose("exec", "-T", "db", "psql", "-Xq", "-U", "growerhub", "-d", database, "-v", "ON_ERROR_STOP=1",
             input="\n".join(sql), text=True, encoding="utf-8", stdout=subprocess.DEVNULL)
     print("Загружены конфигурация и сохранённые показания. Исполнение выключено.")
 

@@ -17,6 +17,8 @@ import { translateApp } from '../../locales/i18n';
 import './FarmZonesSettings.css';
 import FarmWeatherLocation from './FarmWeatherLocation';
 import FarmExecutionPanel from './FarmExecutionPanel';
+import FarmTransferPanel from './FarmTransferPanel';
+import { isLocalInstallation } from '../../utils/localInstallation';
 
 function FarmZonesSettings() {
   const [overview, setOverview] = useState(null);
@@ -156,6 +158,7 @@ function FarmZonesSettings() {
   return (
     <div className="farm-zones-settings">
       <AppPageHeader title={translateApp('Зоны')} />
+      {farms.length===0 && isLocalInstallation() && <FarmTransferPanel onImported={load}/>}
       <p className="farm-zones-settings__intro">
         {translateApp('Ферма — это помещение. В каждой ферме можно создать несколько теплиц и переносить их между помещениями.')}
       </p>

@@ -13,6 +13,46 @@ import ru.growerhub.backend.common.contract.AuthenticatedUser;
 public class FarmExecutionController {
     private final AutomationFacade automation;
     public FarmExecutionController(AutomationFacade automation) { this.automation = automation; }
+    @PostMapping("/api/automation/local/connect")
+    public Object importFarm(@AuthenticationPrincipal AuthenticatedUser owner,@RequestBody Code code) {
+        return automation.importLocalFarm(owner,code.code());
+    }
+    @GetMapping("/api/automation/local/transfer")
+    public Object transfer(@AuthenticationPrincipal AuthenticatedUser owner) { return automation.transferStatus(owner); }
+    @PostMapping("/api/automation/local/standalone")
+    public Object standalone(@AuthenticationPrincipal AuthenticatedUser owner) { return automation.prepareOfflineFarm(owner); }
+    @PostMapping("/api/automation/farms/{farm}/execution/takeover")
+    public Object takeover(@PathVariable int farm,@AuthenticationPrincipal AuthenticatedUser owner) {
+        return automation.startLocalHandover(farm,owner);
+    }
+    @PostMapping("/api/farm-node/{farm}/begin")
+    public Status begin(@PathVariable int farm,@RequestHeader("X-Farm-Link") String link,@RequestHeader("X-Farm-Generation") UUID generation) {
+        return automation.beginNodeTransfer(farm,link,generation);
+    }
+    @PostMapping("/api/farm-node/{farm}/enroll")
+    public void enroll(@PathVariable int farm,@RequestHeader("X-Farm-Link") String link,@RequestHeader("X-Farm-Generation") UUID generation,
+            @RequestBody ru.growerhub.backend.device.contract.DeviceBrokerProfile profile) {
+        automation.enrollNodeDevice(farm,link,generation,profile);
+    }
+    @GetMapping("/api/farm-node/{farm}/snapshot/{kind}")
+    public ResponseEntity<org.springframework.core.io.FileSystemResource> snapshot(@PathVariable int farm,@PathVariable String kind,
+            @RequestHeader("X-Farm-Link") String link,@RequestHeader("X-Farm-Generation") UUID generation) {
+        var snapshot=automation.transferSnapshot(farm,link,generation,kind);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).header("X-Snapshot-SHA256",snapshot.checksum())
+                .contentType(org.springframework.http.MediaType.APPLICATION_OCTET_STREAM).body(new org.springframework.core.io.FileSystemResource(snapshot.file()));
+    }
+    @PostMapping("/api/automation/farms/{farm}/execution/code")
+    public ResponseEntity<Code> code(@PathVariable int farm,@AuthenticationPrincipal AuthenticatedUser owner) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(automation.createFarmCode(farm,owner));
+    }
+    @PostMapping("/api/automation/farms/{farm}/execution/connect")
+    public Status connect(@PathVariable int farm,@AuthenticationPrincipal AuthenticatedUser owner,@RequestBody Code code) {
+        return automation.connectFarmCode(farm,owner,code.code());
+    }
+    @PostMapping("/api/farm-pair/redeem")
+    public ResponseEntity<Pairing> redeem(@RequestBody Code code) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(automation.redeemFarmCode(code.code()));
+    }
 
     @GetMapping("/api/automation/farms/{farm}/execution")
     public Status status(@PathVariable int farm, @AuthenticationPrincipal AuthenticatedUser user) {
@@ -42,6 +82,8 @@ public class FarmExecutionController {
     public Status freeze(@PathVariable int farm,@AuthenticationPrincipal AuthenticatedUser user) {
         return automation.freezeFarm(farm,user);
     }
+    @PostMapping("/api/automation/farms/{farm}/execution/abort")
+    public Status abort(@PathVariable int farm,@AuthenticationPrincipal AuthenticatedUser owner) { return automation.abortFarmHandover(farm,owner); }
     @PostMapping("/api/automation/farms/{farm}/execution/recover")
     public Status recover(@PathVariable int farm,@AuthenticationPrincipal AuthenticatedUser user,@RequestBody Recovery request) {
         return automation.recoverFarm(farm,user,request);

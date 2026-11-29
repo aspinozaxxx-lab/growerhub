@@ -17,6 +17,8 @@ public class FarmExecutionEntity {
     public String nodeToken;
     public boolean reportDue;
     public String checkpoint;
+    public String pairingCodeHash;
+    public Instant pairingCodeUntil;
     @Column(columnDefinition="TEXT") public String settingsBase;
     @Column(columnDefinition="TEXT") public String settingsConflicts;
 }

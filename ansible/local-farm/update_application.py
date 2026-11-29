@@ -1,5 +1,4 @@
 import base64
-from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
@@ -13,6 +12,7 @@ import tarfile
 import tempfile
 import time
 from urllib.request import build_opener, HTTPRedirectHandler, Request, urlopen
+from urllib.error import HTTPError
 
 
 ROOT = Path("/opt/growerhub-local")
@@ -188,11 +188,11 @@ def healthy():
         try:
             with urlopen(base+"/health",context=tls,timeout=3) as r:
                 if json.load(r).get("status")!="ok": raise ValueError()
-            request=Request(base+"/api/auth/login",data=json.dumps({"email":cfg["LOCAL_OWNER_EMAIL"],"password":cfg["LOCAL_OWNER_PASSWORD"]}).encode(),
-                            headers={"Content-Type":"application/json"})
-            with urlopen(request,context=tls,timeout=5) as r: access=json.load(r)["access_token"]
-            with urlopen(Request(base+"/api/automation/farms",headers={"Authorization":"Bearer "+access}),context=tls,timeout=6) as r:
-                if not isinstance(json.load(r).get("farms"),list): raise ValueError()
+            try:
+                with urlopen(base+"/api/automation/farms",context=tls,timeout=5): raise ValueError()
+            except HTTPError as e:
+                if e.code not in (401,403): raise
+            if sql(db_name(),"SELECT count(*) FROM users;")=="0": raise ValueError()
             with urlopen(base+"/app/",context=tls,timeout=3) as r:
                 if b"</html>" not in r.read(262144).lower(): raise ValueError()
             return
@@ -220,6 +220,9 @@ def install(m):
     if not current.get("downloaded"): raise ValueError("download_first")
     candidate=unpack(m)
     before=db_name(); cfg=config()
+    size=int(sql(before,"SELECT pg_database_size(current_database());"))
+    free=int(compose("exec","-T","db","df","-Pk","/var/lib/postgresql/data").splitlines()[-1].split()[3])*1024
+    if free<size+256*1024*1024: raise RuntimeError("space")
     if sql(before,"SELECT count(*) FROM pump_watering_sessions WHERE finished_at IS NULL;")!="0": raise RuntimeError("watering")
     cancelled()
     previous={key:cfg.get(key) for key in ("LOCAL_APP_JAR","LOCAL_WEB_DIR","LOCAL_DATABASE_NAME")}
@@ -253,13 +256,16 @@ def main():
     for p in (STATE, QUEUE, RELEASES): p.mkdir(parents=True,exist_ok=True)
     with (ROOT/"updates/worker.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
+        request=QUEUE/"job"
         if JOURNAL.exists():
             j=load(JOURNAL)
             with (ROOT/".configure-mqtt.lock").open("a") as shared:
                 fcntl.flock(shared,fcntl.LOCK_EX)
                 if j["committed"]: finish(j)
                 else: restore(j)
-        request=QUEUE/"job"
+            request.unlink(missing_ok=True)
+            (QUEUE/"cancel").unlink(missing_ok=True)
+            return
         if not request.exists():
             (QUEUE/"cancel").unlink(missing_ok=True)
             return
@@ -267,7 +273,7 @@ def main():
             cancelled()
             job=load(request); action=job["action"]
             marker=ROOT/"updates/manifest.json"
-            if action in ("check","download"):
+            if action in ("check","download","update"):
                 if not online(job["farm"],job["generation"]): raise InterruptedError("offline")
                 if action=="check":
                     status(stage="checking",error=None)
@@ -280,14 +286,14 @@ def main():
                     return
             m=verify(load(marker))
             if job["release"]!=m["id"]: raise ValueError("changed")
-            if action=="download": download(job,m)
-            elif action=="install":
+            if action in ("download","update"): download(job,m)
+            if action in ("install","update"):
                 with (ROOT/".configure-mqtt.lock").open("a") as shared:
                     fcntl.flock(shared,fcntl.LOCK_EX); install(m)
-            else: raise ValueError("action")
+            elif action!="download": raise ValueError("action")
         except InterruptedError as e: status(stage="cancelled",error=str(e))
         except Exception as e:
-            code=str(e) if str(e) in {"watering","old_release","checksum","changed","size","health","download_first"} else "update_failed"
+            code=str(e) if str(e) in {"watering","old_release","checksum","changed","size","health","space","download_first"} else "update_failed"
             status(stage="failed",error=code)
         finally:
             request.unlink(missing_ok=True); (QUEUE/"cancel").unlink(missing_ok=True)

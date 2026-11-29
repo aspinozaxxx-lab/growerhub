@@ -72,6 +72,7 @@ public class LocalFarmWorker {
         }
         if (node.token()==null || ("autonomous".equals(node.mode()) && !farms.takeAutonomyReceipt(node))) return;
         if ("unassigned".equals(node.authority()) && node.checkpoint()!=null) {
+            if (!farms.readyForGrant(node)) return;
             var grant=post(node,"grant",new Transition(null,node.generation(),node.revision(),node.checkpoint()));
             farms.receiveFarmReceipt(node,grant);
             return;

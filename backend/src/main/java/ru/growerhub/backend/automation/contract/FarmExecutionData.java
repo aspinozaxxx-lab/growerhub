@@ -9,9 +9,12 @@ public final class FarmExecutionData {
     private FarmExecutionData() {}
     public record Change(UUID id, String mode, Instant requestedAt, Instant applyAfter) {}
     public record Status(int farmId, boolean local, boolean observation, String authority, String mode,
-                         long revision, Instant lastContact, List<Change> pending, boolean linked) {}
+                         long revision, Instant lastContact, List<Change> pending, List<Change> applying, boolean linked) {}
     public record Plan(UUID id, String mode, long expectedRevision, Instant applyAfter) {}
+    public record Snapshot(java.nio.file.Path file, String checksum) {}
     public record Pairing(int farmId, UUID generation, String token) {}
+    public record Code(String code,Instant expiresAt) {}
+    public interface PairingGateway { Pairing redeem(String code); }
     public record Transition(UUID change, UUID generation, long revision, String checkpoint) {}
     public record NodeWork(int farmId, UUID generation, String token, String authority, String mode, long revision, UUID applied, boolean reportDue, String checkpoint) {}
     public record Policy(UUID id,String mode,long revision,List<String> devices) {}

@@ -53,16 +53,20 @@ public class FarmExecutionService {
         return pendingRows(f).stream().map(c -> new Change(c.id, c.mode, c.requestedAt, c.applyAfter)).toList();
     }
     private List<Change> outstanding(FarmExecutionEntity f) {
-        var applying=changes.findByFarmIdAndGenerationAndStatusOrderByRequestedAtDesc(f.farmId,f.generation,"applying");
-        return applying.isEmpty() ? pending(f) : applying.stream().map(c->new Change(c.id,c.mode,c.requestedAt,c.applyAfter)).toList();
+        var inProgress=applying(f);
+        return inProgress.isEmpty() ? pending(f) : inProgress;
+    }
+    private List<Change> applying(FarmExecutionEntity f) {
+        return changes.findByFarmIdAndGenerationAndStatusOrderByRequestedAtDesc(f.farmId,f.generation,"applying")
+                .stream().map(c->new Change(c.id,c.mode,c.requestedAt,c.applyAfter)).toList();
     }
     private Status view(FarmExecutionEntity f) {
-        return new Status(f.farmId,local.enabled(),local.observeOnly(),f.authority,f.mode,f.revision,f.lastContact,pending(f),f.linkHash!=null);
+        return new Status(f.farmId,local.enabled(),local.observeOnly(),f.authority,f.mode,f.revision,f.lastContact,pending(f),applying(f),f.linkHash!=null);
     }
     public Status status(int id, AuthenticatedUser user) {
         own(id, user, false);
         return farms.findById(id).map(this::view).orElseGet(() -> new Status(id,local.enabled(),local.observeOnly(),
-                local.enabled() ? "unassigned" : "cloud", local.enabled() ? "observation" : "cloud",0,null,List.of(),false));
+                local.enabled() ? "unassigned" : "cloud", local.enabled() ? "observation" : "cloud",0,null,List.of(),List.of(),false));
     }
     public Status plan(int id, AuthenticatedUser user, Plan request) {
         own(id, user, true);
@@ -119,7 +123,29 @@ public class FarmExecutionService {
             route.topicBase = topic; route.farmId = id; targets.save(route);
         }
         f.generation = UUID.randomUUID(); f.linkHash = digest(token); f.lastContact = null;
+        f.pairingCodeHash=null; f.pairingCodeUntil=null;
         return new Pairing(id, f.generation, token);
+    }
+    public Code pairingCode(Pairing p) {
+        var f=farms.lock(p.farmId()).orElseThrow();
+        byte[] data=new byte[8]; random.nextBytes(data);
+        var code=HexFormat.of().withUpperCase().formatHex(data);
+        f.pairingCodeHash=digest(code); f.pairingCodeUntil=clock.instant().plusSeconds(600);
+        return new Code(p.farmId()+"-"+String.join("-",code.substring(0,4),code.substring(4,8),code.substring(8,12),code.substring(12)),f.pairingCodeUntil);
+    }
+    public Pairing redeem(String code) {
+        if (local.enabled() || code==null || !code.matches("[1-9][0-9]{0,8}(?:-[A-F0-9]{4}){4}"))
+            throw conflict("Проверьте одноразовый код с сайта");
+        var parts=code.split("-",2); int farm=Integer.parseInt(parts[0]);
+        var f=farms.lock(farm).orElseThrow(()->conflict("Код ещё не выпущен или истёк"));
+        var hash=digest(parts[1].replace("-",""));
+        if (!"cloud".equals(f.authority) || f.pairingCodeHash==null || f.pairingCodeUntil==null || !clock.instant().isBefore(f.pairingCodeUntil) ||
+                !MessageDigest.isEqual(hash.getBytes(StandardCharsets.US_ASCII),f.pairingCodeHash.getBytes(StandardCharsets.US_ASCII)))
+            throw conflict("Код уже использован или истёк. Получите новый код на сайте");
+        byte[] key=new byte[32]; random.nextBytes(key);
+        String token=Base64.getUrlEncoder().withoutPadding().encodeToString(key);
+        f.linkHash=digest(token); f.pairingCodeHash=null; f.pairingCodeUntil=null;
+        return new Pairing(farm,f.generation,token);
     }
     private FarmExecutionEntity linked(int id,String token,UUID generation) {
         if (token == null || token.length() != 43) throw new DomainException("forbidden","Недействительная привязка");
@@ -177,6 +203,14 @@ public class FarmExecutionService {
         } else if (!"local".equals(f.authority)) throw conflict("Передача управления уже изменилась");
         return new Receipt(f.generation,f.authority,f.mode,f.revision,f.lastContact,pending(f));
     }
+    public Status abortHandover(int id,AuthenticatedUser owner) {
+        own(id,owner,true);
+        var farm=record(id);
+        if (local.enabled() || !"fenced".equals(farm.authority)) throw conflict("Передача уже изменилась");
+        farm.generation=UUID.randomUUID(); farm.checkpoint=null; farm.linkHash=null; farm.lastContact=null;
+        farm.pairingCodeHash=null; farm.pairingCodeUntil=null; farm.authority="cloud"; farm.mode="cloud"; farm.revision++;
+        return view(farm);
+    }
     public Status seal(int id, AuthenticatedUser user, Transition request) {
         own(id,user,true);
         var f=record(id);
@@ -187,7 +221,7 @@ public class FarmExecutionService {
         return view(f);
     }
     public List<NodeWork> localNodes() {
-        if (!local.enabled()) return List.of();
+        if (!local.enabled() || paused()) return List.of();
         return farms.findAll().stream().filter(f -> f.nodeToken!=null || "local".equals(f.authority)).map(f -> new NodeWork(f.farmId, f.generation,
                 f.nodeToken,f.authority,f.mode,f.revision,f.acceptedChange,f.reportDue,f.checkpoint)).toList();
     }
@@ -207,6 +241,12 @@ public class FarmExecutionService {
         if (local.enabled()) throw conflict("Каталог выпусков доступен на сайте");
         linked(id,token,generation);
     }
+    public FarmExecutionEntity transferAccess(int id,String token,UUID generation) {
+        if (local.enabled()) throw conflict("Передача инициируется на домашнем сервере");
+        return linked(id,token,generation);
+    }
+    public boolean observeOnly() { return local.observeOnly(); }
+    public boolean targetBelongs(int id,String topic) { return targets.findById(topic).map(t -> Objects.equals(t.farmId,id)).orElse(false); }
     public boolean updatesOnline() {
         return local.enabled() && farms.findAll().stream().noneMatch(f->"autonomous".equals(f.mode) ||
                 outstanding(f).stream().anyMatch(c->"autonomous".equals(c.mode()) && !c.applyAfter().isAfter(clock.instant())));

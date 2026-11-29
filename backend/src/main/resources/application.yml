@@ -1,5 +1,8 @@
 deployment:
   local:
+    # Sluge perenosa dostupen tolko snimok privyazannoj fermy.
+    snapshot-script: /usr/local/lib/growerhub-local/observation.py
+    snapshot-directory: /var/lib/growerhub-farm-transfer
     # Profil kazhdoj platy dostupen tolko ejo lokalnomu vladelcu.
     profiles-directory: /run/growerhub/profiles
     # Doverennye vypuski na oblachnom ser vere.

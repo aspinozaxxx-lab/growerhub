@@ -4,7 +4,29 @@ import os
 import re
 import secrets
 import stat
+import shutil
+import subprocess
 from pathlib import Path
+
+
+def install_services(directory):
+    if directory != Path("/opt/growerhub-local") or os.geteuid() != 0:
+        return
+    for name,mode,gid in (("updates/state",0o750,65534),("updates/requests",0o770,65534),("updates/releases",0o700,0)):
+        path=directory/name
+        path.mkdir(parents=True,exist_ok=True)
+        os.chown(path,0,gid)
+        path.chmod(mode)
+    trust=Path("/etc/growerhub-local")
+    trust.mkdir(mode=0o755,exist_ok=True)
+    shutil.copyfile(directory/"release-public.pem",trust/"release-public.pem")
+    for service in ("growerhub-local-update","growerhub-local-profiles","growerhub-local-transfer"):
+        for suffix in ("service","path"):
+            unit=service+"."+suffix
+            shutil.copyfile(directory/unit,Path("/etc/systemd/system")/unit)
+    subprocess.run(["systemctl","daemon-reload"],check=True,timeout=30)
+    subprocess.run(["systemctl","enable","--now","growerhub-local-update.path","growerhub-local-profiles.path",
+                    "growerhub-local-transfer.path"],check=True,timeout=40)
 
 
 def main():
@@ -27,6 +49,7 @@ def main():
     if target.exists():
         if not target.is_file() or target.is_symlink() or stat.S_IMODE(target.stat().st_mode) & 0o077:
             raise RuntimeError("Проверьте права существующего .env")
+        install_services(directory)
         print("Локальная конфигурация уже создана")
         return
     values = {
@@ -50,6 +73,7 @@ def main():
         os.link(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)
+    install_services(directory)
     print("Конфигурация готова. Данные первого входа хранятся в локальном файле .env.")
 
 

@@ -5,7 +5,6 @@ Description=Publish the current GrowerHub client release
 Type=oneshot
 User=growerhub-release
 Group=growerhub
-SupplementaryGroups=growerhub-deploy
 LoadCredential=signing.pem:/etc/growerhub-local-releases/signing.pem
 ExecStart=/usr/bin/python3 /usr/local/lib/growerhub-local/publish_release.py
 NoNewPrivileges=yes

@@ -459,6 +459,55 @@
         - logging
 
   tasks:
+    - name: Prepare signed releases and scoped farm transfers
+      tags: [local_farm]
+      block:
+        - name: Create the local release publisher account
+          ansible.builtin.user:
+            name: growerhub-release
+            group: "{{ growerhub_service_group }}"
+            system: true
+            create_home: false
+            shell: /usr/sbin/nologin
+        - name: Prepare the transfer and release directories
+          ansible.builtin.file:
+            path: "{{ item.path }}"
+            state: directory
+            owner: "{{ item.owner }}"
+            group: "{{ item.group }}"
+            mode: "{{ item.mode }}"
+          loop:
+            - { path: /usr/local/lib/growerhub-local, owner: root, group: root, mode: '0755' }
+            - { path: /var/lib/growerhub-farm-transfer, owner: '{{ growerhub_service_user }}', group: '{{ growerhub_service_group }}', mode: '0700' }
+            - { path: /var/lib/growerhub-local-releases, owner: growerhub-release, group: '{{ growerhub_service_group }}', mode: '2750' }
+        - name: Install the user-scoped export and release publisher
+          ansible.builtin.copy:
+            src: "../local-farm/{{ item }}"
+            dest: "/usr/local/lib/growerhub-local/{{ item }}"
+            owner: root
+            group: root
+            mode: '0644'
+          loop: [observation.py, publish_release.py]
+        - name: Install the release publisher units
+          ansible.builtin.copy:
+            src: "../local-farm/{{ item }}"
+            dest: "/etc/systemd/system/{{ item }}"
+            owner: root
+            group: root
+            mode: '0644'
+          loop: [growerhub-publish-local.service, growerhub-publish-local.timer]
+        - name: Check for the provisioned release signing key
+          ansible.builtin.stat:
+            path: /etc/growerhub-local-releases/signing.pem
+            get_checksum: false
+          register: growerhub_local_signing_key
+        - name: Enable publishing when the matching private key is installed
+          ansible.builtin.systemd_service:
+            name: growerhub-publish-local.timer
+            daemon_reload: true
+            enabled: true
+            state: started
+          when: growerhub_local_signing_key.stat.exists
     - name: Configure local PostgreSQL
       ansible.builtin.include_role:
         name: gh_db_postgresql

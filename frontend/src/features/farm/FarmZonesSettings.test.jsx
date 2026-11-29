@@ -26,6 +26,7 @@ vi.mock('../../api/selfService', () => ({
   deleteGreenhouse: vi.fn(),
   deleteUserFarm: vi.fn(),
   fetchFarmsOverview: vi.fn(),
+  farmExecutionRequest: vi.fn().mockResolvedValue({ local: false, mode: 'cloud', authority: 'cloud', pending: [] }),
   updateGreenhouse: vi.fn(),
   updateUserFarm: vi.fn(),
   updateFarmWeatherLocation: vi.fn(),

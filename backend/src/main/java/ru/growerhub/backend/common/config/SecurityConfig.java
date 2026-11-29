@@ -27,7 +27,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/health").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.POST,"/api/farm-node/*/report","/api/farm-node/*/grant","/api/farm-node/*/claim","/api/farm-node/*/settings","/api/farm-pair/redeem").permitAll()
-                        .requestMatchers(org.springframework.http.HttpMethod.GET,"/api/farm-node/*/release/*").permitAll()
+                        .requestMatchers(org.springframework.http.HttpMethod.GET,"/api/farm-node/*/release/*","/api/farm-node/*/snapshot/*").permitAll()
+                        .requestMatchers(org.springframework.http.HttpMethod.POST,"/api/farm-node/*/begin","/api/farm-node/*/enroll").permitAll()
                         .requestMatchers(
                                 "/api/shop/catalog",
                                 "/api/shop/requests",

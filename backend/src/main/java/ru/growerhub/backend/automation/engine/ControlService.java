@@ -74,6 +74,7 @@ public class ControlService {
         row.setConfigJson(write(new Policy(before.revision() + 1, binding(r), request.baseline(), request.emergency())));
         configs.saveAndFlush(row); reconcile(user); return status(r, user);
     }
+    Policy settingsPolicy(ResourceBinding binding) { return switchChannel(binding) ? policy(binding) : null; }
     private Policy policy(ResourceBinding r) {
         var row = configs.findByScopeTypeAndScopeIdAndScenarioType("RESOURCE", r.id(), "CONTROL_POLICY").orElse(null);
         if (row != null) try {

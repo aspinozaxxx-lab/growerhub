@@ -19,7 +19,10 @@ public class FarmConfigurationService {
     private final ObjectMapper json;
     private final ObjectProvider<AutomationFacade> api;
 
-    public FarmConfigurationService(ObjectMapper json,ObjectProvider<AutomationFacade> api) {
+    private final ControlService controls;
+
+    public FarmConfigurationService(ObjectMapper json,ObjectProvider<AutomationFacade> api,ControlService controls) {
+        this.controls=controls;
         this.json=json;
         this.api=api;
     }
@@ -33,6 +36,12 @@ public class FarmConfigurationService {
         var farm=api.getObject().getFarmsOverview(owner).farms().stream().filter(f->f.id()==farmId).findFirst().orElseThrow(this::invalid);
         var root=json.createObjectNode();
         root.putObject("farm").put("name",farm.name()).put("enabled",farm.enabled()).set("weather",json.valueToTree(farm.weatherLocation()));
+        var policies=root.putObject("policies");
+        java.util.stream.Stream.concat(farm.slots().stream(),farm.greenhouses().stream().flatMap(box->box.slots().stream())).forEach(slot->{
+            var policy=controls.settingsPolicy(slot);
+            if (policy!=null) policies.putObject(slot.id().toString()).put("binding",policy.bindingToken())
+                    .put("baseline",policy.baseline()).put("emergency",policy.emergency());
+        });
         var boxes=root.putObject("greenhouses");
         var scenarios=root.putObject("scenarios");
         addScenarios(scenarios,farm.scenarios());
@@ -64,11 +73,17 @@ public class FarmConfigurationService {
     private static Set<String> keys(JsonNode node) {
         var keys=new TreeSet<String>(); node.fieldNames().forEachRemaining(keys::add); return keys;
     }
+    private void named(JsonNode item) {
+        if (!item.isObject() || !item.path("name").isTextual() || item.path("name").textValue().isBlank()
+                || !item.path("enabled").isBoolean()) throw invalid();
+    }
     private void apply(int id,AuthenticatedUser owner,ObjectNode current,ObjectNode desired) {
         if (desired.equals(current)) return;
         var facade=api.getObject();
         if (!keys(desired).equals(keys(current))) throw invalid();
         var farm=desired.path("farm");
+        named(farm);
+        if (!farm.has("weather")) throw invalid();
         var previous=current.path("farm");
         if (!farm.path("name").equals(previous.path("name")) || !farm.path("enabled").equals(previous.path("enabled")))
             facade.updateUserFarm(owner,id,new SaveRoomRequest(farm.get("name").textValue(),farm.get("enabled").booleanValue()));
@@ -78,6 +93,8 @@ public class FarmConfigurationService {
         if (!keys(boxes).equals(keys(desired.path("greenhouses")))) throw invalid();
         for (var key:keys(boxes)) {
             var before=boxes.get(key); var after=desired.path("greenhouses").get(key); int box=Integer.parseInt(key);
+            named(after);
+            if (!after.path("plants").isObject()) throw invalid();
             if (!before.path("name").equals(after.path("name")) || !before.path("enabled").equals(after.path("enabled")))
                 facade.updateGreenhouse(owner,box,new SaveGreenhouseRequest(id,after.get("name").textValue(),after.get("enabled").booleanValue()));
             if (!before.path("plants").equals(after.path("plants"))) {
@@ -85,6 +102,7 @@ public class FarmConfigurationService {
                 var entries=new ArrayList<BoxPlantRequest>();
                 for (var plant:keys(after.path("plants"))) {
                     var value=after.path("plants").get(plant);
+                    if (!value.isNull() && (!value.isIntegralNumber() || !value.canConvertToInt() || value.intValue()<0)) throw invalid();
                     entries.add(new BoxPlantRequest(Integer.valueOf(plant),value.isNull()?null:value.intValue()));
                 }
                 facade.replaceGreenhousePlants(owner,box,new SavePlantsRequest(entries,null));
@@ -95,17 +113,33 @@ public class FarmConfigurationService {
         for (var key:keys(scenarios)) {
             var next=scenarios.get(key);
             if (next.equals(current.path("scenarios").get(key))) continue;
+            if (!next.path("config").isObject() || !next.path("enabled").isBoolean()) throw invalid();
             String[] parts=key.split(":",3);
             var values=json.convertValue(next.get("config"),new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){});
             var request=new SaveScenariosRequest(List.of(new ScenarioConfigRequest(parts[2],next.get("enabled").booleanValue(),values)));
             if ("ROOM".equals(parts[0])) facade.replaceUserFarmScenarios(owner,id,request);
             else facade.replaceGreenhouseScenarios(owner,Integer.parseInt(parts[1]),request);
         }
+        var policies=desired.path("policies");
+        if (!policies.isObject() || !keys(policies).equals(keys(current.path("policies")))) throw invalid();
+        for (var key:keys(policies)) {
+            var next=policies.get(key);
+            var before=current.path("policies").get(key);
+            if (next.equals(before)) continue;
+            if (!next.path("binding").equals(before.path("binding")) || !next.path("baseline").isTextual()
+                    || !next.path("emergency").isTextual()) throw invalid();
+            int resource=Integer.parseInt(key);
+            var policy=controls.get(resource,owner).policy();
+            controls.savePolicy(resource,new ru.growerhub.backend.automation.contract.ControlData.Policy(
+                    policy.revision(),policy.bindingToken(),next.get("baseline").textValue(),next.get("emergency").textValue()),owner);
+        }
         var rules=desired.path("rules");
+        if (!rules.isObject()) throw invalid();
         if (!keys(rules).containsAll(keys(current.path("rules")))) throw invalid();
         for (var key:keys(rules)) {
             var next=rules.get(key);
             if (next.equals(current.path("rules").get(key))) continue;
+            if (!next.path("definition").isObject() || !next.path("enabled").isBoolean() || !key.matches("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")) throw invalid();
             var definition=json.convertValue(next.get("definition"),RuleData.Definition.class);
             if (!("ROOM".equals(definition.scopeType()) && Objects.equals(definition.scopeId(),id)) &&
                     !("BOX".equals(definition.scopeType()) && boxes.has(String.valueOf(definition.scopeId())))) throw invalid();

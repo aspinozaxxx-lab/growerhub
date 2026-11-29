@@ -268,7 +268,11 @@ export function manageConnector(config, start = startConnector) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const connector = manageConnector(JSON.parse(readFileSync(process.argv[2] || '/app/connector.json', 'utf8')));
+    const config = JSON.parse(readFileSync(process.argv[2] || '/app/connector.json', 'utf8'));
+    if (process.env.GROWERHUB_CLOUD_GATE) {
+      config.authority = { side: 'cloud', file: '/run/farm-authority/owner.json', generation: process.env.GROWERHUB_CLOUD_GATE };
+    }
+    const connector = manageConnector(config);
     for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => connector.stop().then(() => process.exit(0)));
   } catch { console.error('invalid_config_or_ca'); process.exitCode = 1; }
 }

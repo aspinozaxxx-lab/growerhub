@@ -68,7 +68,7 @@ def main():
     parser = argparse.ArgumentParser(description="Локальный MQTTS для Grovika и Zigbee2MQTT")
     parser.add_argument("--device", action="append", default=[])
     parser.add_argument("--connector", type=Path)
-    parser.add_argument("--network", default="smarthome_default")
+    parser.add_argument("--network")
     parser.add_argument("--requests", action="store_true")
     args=parser.parse_args()
     if os.geteuid() or not all(re.fullmatch(r"GROVIKA_[0-9A-F]{6,12}",s) for s in args.device):
@@ -77,6 +77,7 @@ def main():
     fcntl.flock(lock,fcntl.LOCK_EX)
     envfile=ROOT/".env"
     env=dict(line.split("=",1) for line in envfile.read_text().splitlines() if line and not line.startswith("#"))
+    args.network=args.network or env.get("LOCAL_ZIGBEE_NETWORK","smarthome_default")
     address=ipaddress.IPv4Address(env["LOCAL_LAN_IP"])
     if not address.is_private or not re.fullmatch(r"[A-Za-z0-9_.-]+",args.network): parser.error("Проверьте сеть установки")
     os.umask(0o077)
@@ -103,6 +104,7 @@ def main():
         if not pending: return
     for device in args.device: clients["devices"].setdefault(device,secrets.token_urlsafe(32))
     if args.connector:
+        env["LOCAL_CONNECTOR_SOURCE"]=str(args.connector.resolve(strict=True))
         image=env.get("CONNECTOR_IMAGE","growerhub-zigbee-connector:0.2.5")
         image_dir=subprocess.check_output(["docker","image","inspect","--format","{{.Config.WorkingDir}}",image],text=True,timeout=8).strip()
         if not re.fullmatch(r"/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+",image_dir):
