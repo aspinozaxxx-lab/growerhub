@@ -1436,6 +1436,31 @@ public class ZigbeeFacade {
         bridgeRepository.save(bridge);
     }
 
+    @Transactional(readOnly = true)
+    public List<ru.growerhub.backend.common.contract.FarmReading> farmReadings(String route, Integer ownerId) {
+        var coordinator = coordinatorRepository.findByBaseTopicAndArchivedAtIsNull(route).orElse(null);
+        if (coordinator == null || !ownerId.equals(coordinator.getUserId())) return List.of();
+        return deviceRepository.findAllByCoordinatorIdOrderByCoordinatorDescFriendlyNameAsc(coordinator.getId())
+                .stream().filter(d -> !d.isCoordinator() && d.getIeeeAddress() != null && d.getLastLiveStateAt() != null && d.getLiveStateJson() != null)
+                .map(d -> new ru.growerhub.backend.common.contract.FarmReading(route, d.getIeeeAddress(),
+                        d.getLastLiveStateAt(), objectMapper.valueToTree(readJson(d.getLiveStateJson())), d.getAvailability())).toList();
+    }
+
+    @Transactional
+    public void receiveFarmReading(Integer ownerId, ru.growerhub.backend.common.contract.FarmReading reading) {
+        var coordinator = coordinatorRepository.findByBaseTopicAndArchivedAtIsNull(reading.route()).orElse(null);
+        if (coordinator == null || !ownerId.equals(coordinator.getUserId()) || reading.ieee() == null) return;
+        var device = deviceRepository.lockWateringDevice(coordinator.getId(), reading.ieee()).orElse(null);
+        if (device == null || device.isCoordinator() || device.getLastLiveStateAt() != null
+                && !reading.observedAt().isAfter(device.getLastLiveStateAt())) return;
+        String availability = reading.availability();
+        if (availability == null || "online".equalsIgnoreCase(availability) || "offline".equalsIgnoreCase(availability))
+            device.setAvailability(availability);
+        var message = new ZigbeeMqttSnapshotMessage(ZigbeeMqttMessageType.DEVICE_STATE, null, null, device.getFriendlyName(),
+                reading.state().toString(), objectMapper.convertValue(reading.state(), Map.class), reading.observedAt());
+        recordDeviceState(device, message, null);
+    }
+
     private void handleDeviceState(CoordinatorContext context, ZigbeeMqttSnapshotMessage message) {
         if (message.rawPayload() == null || message.rawPayload().isBlank()) {
             return;

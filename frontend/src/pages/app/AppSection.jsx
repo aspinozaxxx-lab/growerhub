@@ -11,6 +11,7 @@ import { translateApp } from '../../locales/i18n';
 import { LEGACY_APP_REDIRECTS } from './appNavigation';
 import { useAuth } from '../../features/auth/AuthContext';
 import AppDemo from './AppDemo';
+const HomeLoginPage = lazy(() => import('./HomeLoginPage'));
 const AppDemoTools = lazy(() => import('./AppDemoTools'));
 
 const AppOverview = lazy(() => import('./AppOverview'));
@@ -62,6 +63,7 @@ function AppSection() {
     <Suspense fallback={<div className="app-loading">{translateApp("Загружаем раздел…")}</div>}>
         <Routes>
           <Route path="login/" element={<LoginPage />} />
+          <Route path="home-login/" element={<HomeLoginPage />} />
           <Route path="demo/" element={<AppDemo />} />
           <Route element={<ProtectedAppLayout />}>
             <Route index element={!demoActive && user?.care_started && !user?.onboarding_completed ? <Navigate to="plants/" replace /> : <AppOverview />} />

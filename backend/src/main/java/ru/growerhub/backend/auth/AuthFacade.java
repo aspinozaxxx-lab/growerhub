@@ -11,6 +11,8 @@ import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.growerhub.backend.auth.contract.AuthMethods;
+import ru.growerhub.backend.auth.contract.HomeAccount;
+import ru.growerhub.backend.auth.contract.HomeSignIn;
 import ru.growerhub.backend.auth.contract.AuthTokens;
 import ru.growerhub.backend.auth.contract.AuthUserProfile;
 import ru.growerhub.backend.auth.engine.AuthService;
@@ -23,15 +25,47 @@ import ru.growerhub.backend.auth.jpa.UserAuthIdentityEntity;
 @Service
 public class AuthFacade {
     private final AuthService authService;
+    private final ru.growerhub.backend.auth.engine.HomeSignInService homeSignIn;
+    private final ru.growerhub.backend.common.config.LocalFarmSettings installation;
     private final SsoService ssoService;
     private final JwtService jwtService;
     private final ru.growerhub.backend.auth.engine.DemoAuthService demoAuth;
 
-    public AuthFacade(AuthService authService, SsoService ssoService, JwtService jwtService, ru.growerhub.backend.auth.engine.DemoAuthService demoAuth) {
+    public AuthFacade(ru.growerhub.backend.auth.engine.HomeSignInService homeSignIn, ru.growerhub.backend.common.config.LocalFarmSettings installation, AuthService authService, SsoService ssoService, JwtService jwtService, ru.growerhub.backend.auth.engine.DemoAuthService demoAuth) {
+        this.homeSignIn=homeSignIn;
+        this.installation=installation;
         this.authService = authService;
         this.ssoService = ssoService;
         this.jwtService = jwtService;
         this.demoAuth = demoAuth;
+    }
+
+    @Transactional(readOnly = true)
+    public ru.growerhub.backend.auth.contract.HomeAccount farmOwner(Integer owner, java.util.UUID generation) {
+        return authService.farmOwner(owner, generation);
+    }
+
+    @Transactional
+    public void receiveFarmOwner(Integer owner, ru.growerhub.backend.auth.contract.HomeAccount profile) {
+        authService.receiveFarmOwner(owner, profile);
+    }
+
+    @Transactional public java.util.Map<String,Boolean> homeLoginOptions() {
+        return java.util.Map.of("available",homeSignIn.available(), "linked",installation.enabled() && authService.hasHomeAccount());
+    }
+    @Transactional public HomeSignIn.BrowserStart startHomeLogin() { return homeSignIn.start(); }
+    @Transactional public HomeSignIn.RequestId registerHomeLogin(int farm,String link,HomeSignIn.Start start) {
+        return homeSignIn.register(farm,link,start);
+    }
+    @Transactional public HomeSignIn.Approval homeApproval(java.util.UUID id,AuthenticatedUser owner) {
+        return homeSignIn.describe(id,owner);
+    }
+    @Transactional public String approveHomeLogin(java.util.UUID id,AuthenticatedUser owner) { return homeSignIn.approve(id,owner); }
+    @Transactional public HomeAccount redeemHomeLogin(int farm,String link,HomeSignIn.Grant grant) {
+        return homeSignIn.redeem(farm,link,grant);
+    }
+    @Transactional public void finishHomeLogin(String cookie,HomeSignIn.Finish body,HttpServletRequest request,HttpServletResponse response) {
+        authService.issueRefreshToken(homeSignIn.finish(cookie,body),request,response);
     }
 
     @Transactional(readOnly = true)
@@ -65,6 +99,7 @@ public class AuthFacade {
         if (!ssoService.isSupportedProvider(provider)) {
             throw new DomainException("not_found", "Provider not found");
         }
+        if (installation.enabled()) throw new DomainException("conflict","Вход через провайдера доступен на сайте GrowerHub");
         Integer currentUserId = authService.resolveOptionalUserId(authorization);
         String mode = currentUserId != null ? "link" : "login";
         String resolvedRedirectPath = redirectPath;
@@ -96,6 +131,7 @@ public class AuthFacade {
         if (!ssoService.isSupportedProvider(provider)) {
             throw new DomainException("not_found", "Provider not found");
         }
+        if (installation.enabled()) throw new DomainException("conflict","Подтвердите вход через сайт GrowerHub");
         SsoService.SsoState stateData;
         try {
             stateData = ssoService.verifyState(state);

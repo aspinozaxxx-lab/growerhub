@@ -17,10 +17,13 @@ public final class FarmExecutionData {
     public interface PairingGateway { Pairing redeem(String code); }
     public record Transition(UUID change, UUID generation, long revision, String checkpoint) {}
     public record NodeWork(int farmId, UUID generation, String token, String authority, String mode, long revision, UUID applied, boolean reportDue, String checkpoint) {}
+    public record LoginNode(NodeWork node, Integer ownerId) {}
     public record Policy(UUID id,String mode,long revision,List<String> devices) {}
     public record Recovery(UUID change,boolean oldExecutorDisconnected) {}
     public record SettingsExchange(UUID generation, ObjectNode base, ObjectNode current) {}
     public record SettingsReceipt(UUID generation, ObjectNode changes, ObjectNode baseline, ObjectNode conflicts) {}
+    public record Observations(UUID generation, List<ru.growerhub.backend.common.contract.FarmReading> readings) {}
+    public record ObservationReceipt(UUID generation, ru.growerhub.backend.auth.contract.HomeAccount owner) {}
     public record Resolution(String path,boolean useLocal,ObjectNode expected) {}
     public record Report(UUID generation, String mode, long revision, UUID appliedChange, List<String> commissionedBoards) {
         public Report(UUID generation, String mode, long revision, UUID appliedChange) {

@@ -81,11 +81,13 @@ public class DeviceFacade {
     private final ru.growerhub.backend.device.contract.DeviceBrokerProfile.Sender profileSender;
     private final java.nio.file.Path localProfiles;
     private final boolean localInstallation;
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
     private final DeviceClaimSettings claimSettings;
     private final ru.growerhub.backend.user.UserFacade userFacade;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public DeviceFacade(
+            com.fasterxml.jackson.databind.ObjectMapper objectMapper,
             DeviceRepository deviceRepository,
             DeviceClaimLimitRepository deviceClaimLimitRepository,
             DeviceStateLastRepository deviceStateLastRepository,
@@ -107,6 +109,7 @@ public class DeviceFacade {
             ru.growerhub.backend.common.config.LocalFarmSettings installation,
             @org.springframework.beans.factory.annotation.Value("${deployment.local.profiles-directory}") java.nio.file.Path localProfiles
     ) {
+        this.objectMapper = objectMapper;
         this.deviceRepository = deviceRepository;
         this.deviceClaimLimitRepository = deviceClaimLimitRepository;
         this.deviceStateLastRepository = deviceStateLastRepository;
@@ -444,6 +447,27 @@ public class DeviceFacade {
         pumpFacade.finalizeWateringByDeviceId(deviceId, now);
         List<SensorReadingSummary> summaries = sensorFacade.recordMeasurements(deviceId, measurements, now);
         plantFacade.recordFromSensorBindings(summaries);
+    }
+
+    @Transactional(readOnly = true)
+    public ru.growerhub.backend.common.contract.FarmReading farmReading(String deviceId, Integer ownerId) {
+        if (!canUserAccessDevice(deviceId, ownerId)) return null;
+        var snapshot = shadowStore.getSnapshotOrLoad(deviceId);
+        if (snapshot == null || snapshot.state() == null || snapshot.updatedAt() == null) return null;
+        return new ru.growerhub.backend.common.contract.FarmReading("gh/dev/" + deviceId, null, snapshot.updatedAt(),
+                objectMapper.valueToTree(snapshot.state()), null);
+    }
+
+    @Transactional
+    public void receiveFarmReading(String deviceId, Integer ownerId, ru.growerhub.backend.common.contract.FarmReading reading) {
+        var device = deviceRepository.findByDeviceIdForUpdate(deviceId).orElse(null);
+        if (device == null || device.isSimulated() || !ownerId.equals(device.getUserId())) return;
+        var prior = deviceStateLastRepository.findByDeviceId(deviceId).orElse(null);
+        if (prior != null && prior.getUpdatedAt() != null && !reading.observedAt().isAfter(prior.getUpdatedAt())) return;
+        var state = objectMapper.convertValue(reading.state(), DeviceShadowState.class);
+        if ("cloud".equals(state.brokerRoute())) return;
+        var measurements = deviceIngestionService.handleState(deviceId, state, reading.observedAt());
+        plantFacade.recordFromSensorBindings(sensorFacade.recordMeasurements(deviceId, measurements, reading.observedAt()));
     }
 
     @Transactional

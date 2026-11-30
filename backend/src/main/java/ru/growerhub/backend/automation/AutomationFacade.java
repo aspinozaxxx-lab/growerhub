@@ -156,12 +156,18 @@ public class AutomationFacade {
     private final RuleService rules;
     private final ControlService controls;
     private final FarmExecutionService execution;
+    private final ru.growerhub.backend.auth.AuthFacade homeAuth;
+    private final int readingBatchSize;
+    private final java.time.Duration readingClockTolerance;
     private final FarmConfigurationService farmConfiguration;
     private final FarmReleaseService farmReleases;
     private final FarmTransferService farmTransfer;
     private final FarmExecutionData.PairingGateway pairingGateway;
 
     public AutomationFacade(
+            @org.springframework.context.annotation.Lazy ru.growerhub.backend.auth.AuthFacade homeAuth,
+            @org.springframework.beans.factory.annotation.Value("${deployment.local.reading-batch-size}") int readingBatchSize,
+            @org.springframework.beans.factory.annotation.Value("${deployment.local.reading-clock-tolerance}") java.time.Duration readingClockTolerance,
             AutomationRoomRepository roomRepository,
             AutomationBoxRepository boxRepository,
             AutomationBoxPlantRepository boxPlantRepository,
@@ -183,6 +189,9 @@ public class AutomationFacade {
             WateringPlanSettings wateringPlanSettings,
             WeatherSettings weatherSettings, WeatherForecastGateway weatherForecast, ObjectProvider<DemoFacade> demos, RuleService rules, ControlService controls, FarmExecutionService execution, FarmConfigurationService farmConfiguration, FarmReleaseService farmReleases, FarmExecutionData.PairingGateway pairingGateway, FarmTransferService farmTransfer
     ) {
+        this.homeAuth = homeAuth;
+        this.readingBatchSize = readingBatchSize;
+        this.readingClockTolerance = readingClockTolerance;
         this.roomRepository = roomRepository;
         this.boxRepository = boxRepository;
         this.boxPlantRepository = boxPlantRepository;
@@ -425,6 +434,29 @@ public class AutomationFacade {
         if ("unassigned".equals(node.authority()) && node.checkpoint()!=null && "local".equals(receipt.authority()))
             localFarmSettings(node);
     }
+    public FarmExecutionData.LoginNode homeLoginNode() {
+        if (!execution.updatesOnline()) return null;
+        for (var node : execution.localNodes().stream().sorted(java.util.Comparator.comparingInt(FarmExecutionData.NodeWork::farmId)).toList()) {
+            if (node.token() == null || !"local".equals(node.authority()) || !"reliability".equals(node.mode())) continue;
+            if (!execution.recentContact(execution.settingsLocal(node.farmId(),node.generation()))) continue;
+            return new FarmExecutionData.LoginNode(node,requireRoom(node.farmId()).getUserId());
+        }
+        return null;
+    }
+
+    public Integer verifyHomeLoginLink(int farm,String token,UUID generation) {
+        execution.settingsCloud(farm,token,generation);
+        return requireRoom(farm).getUserId();
+    }
+
+    public String verifyHomeLoginOwner(int farm,UUID generation,AuthenticatedUser owner) {
+        if (execution.localEnabled() || owner == null || owner.isDemo()) throw new DomainException("forbidden","Требуется аккаунт владельца");
+        var entry = execution.ownedRecord(farm,owner);
+        if (!entry.generation.equals(generation) || !"local".equals(entry.authority) || !"reliability".equals(entry.mode))
+            throw new DomainException("conflict","Облачный вход для этой фермы сейчас выключен");
+        return requireRoom(farm).getName();
+    }
+
     public FarmExecutionData.SettingsExchange localFarmSettings(FarmExecutionData.NodeWork node) {
         var owner=new AuthenticatedUser(requireRoom(node.farmId()).getUserId(),"user");
         lockControlOwner(owner.id());
@@ -441,6 +473,50 @@ public class AutomationFacade {
         lockControlOwner(owner.id());
         farmConfiguration.received(execution.settingsLocal(node.farmId(),node.generation()),owner,sent,receipt);
     }
+
+    public FarmExecutionData.Observations localFarmReadings(FarmExecutionData.NodeWork node) {
+        var farm = execution.settingsLocal(node.farmId(),node.generation());
+        var owner = requireRoom(node.farmId()).getUserId();
+        var readings = new java.util.TreeMap<String,ru.growerhub.backend.common.contract.FarmReading>();
+        for (String route : execution.registeredRoutes(node.farmId())) {
+            if (route.startsWith("gh/dev/")) {
+                var reading = deviceFacade.farmReading(route.substring("gh/dev/".length()), owner);
+                if (reading != null) readings.put(reading.key(), reading);
+            } else {
+                for (var reading : zigbeeFacade.farmReadings(route, owner)) readings.put(reading.key(), reading);
+            }
+        }
+        var ordered = farm.readingCursor == null ? readings : readings.tailMap(farm.readingCursor, false);
+        var page = (ordered.isEmpty() ? readings : ordered).values().stream().limit(readingBatchSize).toList();
+        return new FarmExecutionData.Observations(farm.generation,page);
+    }
+
+    public FarmExecutionData.ObservationReceipt acceptFarmReadings(int id,String token,FarmExecutionData.Observations payload) {
+        if (payload == null || payload.readings() == null || payload.readings().size() > readingBatchSize)
+            throw new DomainException("bad_request","Некорректная порция показаний");
+        var farm = execution.settingsCloud(id,token,payload.generation());
+        var owner = requireRoom(id).getUserId();
+        var routes = execution.registeredRoutes(id);
+        var latest = LocalDateTime.ofInstant(clock.instant().plus(readingClockTolerance), ZoneOffset.UTC);
+        for (var reading : payload.readings()) {
+            if (reading == null || reading.route() == null || !routes.contains(reading.route()) || reading.state() == null
+                    || !reading.state().isObject() || reading.observedAt() == null || reading.observedAt().isAfter(latest)) continue;
+            if (reading.route().startsWith("gh/dev/") && reading.ieee() == null)
+                deviceFacade.receiveFarmReading(reading.route().substring("gh/dev/".length()), owner, reading);
+            else if (reading.ieee() != null) zigbeeFacade.receiveFarmReading(owner, reading);
+        }
+        return new FarmExecutionData.ObservationReceipt(farm.generation, homeAuth.farmOwner(owner,farm.generation));
+    }
+
+    public void confirmFarmReadings(FarmExecutionData.NodeWork node,FarmExecutionData.Observations sent,FarmExecutionData.ObservationReceipt receipt) {
+        var owner = requireRoom(node.farmId()).getUserId();
+        lockControlOwner(owner);
+        var farm = execution.settingsLocal(node.farmId(),node.generation());
+        if (receipt == null || !farm.generation.equals(receipt.generation()) || receipt.owner() == null) return;
+        homeAuth.receiveFarmOwner(owner,receipt.owner());
+        if (!sent.readings().isEmpty()) farm.readingCursor = sent.readings().getLast().key();
+    }
+
     public com.fasterxml.jackson.databind.node.ObjectNode farmConflicts(int id,AuthenticatedUser owner) {
         return farmConfiguration.conflicts(execution.ownedRecord(id,owner));
     }

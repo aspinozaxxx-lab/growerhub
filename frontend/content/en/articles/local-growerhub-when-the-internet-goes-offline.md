@@ -26,7 +26,7 @@ The internet goes down one evening. The greenhouse has power, the router still w
 ## Connect and check the farm
 
 1. Open **Settings → Zones** on the GrowerHub website. Expand **Where the farm runs** and get a pairing code.
-2. Open the installed local application at the home server's address. Sign in with your local credentials and enter the code. Check the greenhouse names, routines and the last reading from at least one sensor.
+2. Open the installed local application at the home server's address. Use the initial owner credentials and enter the code. After the transfer, the home dashboard accepts the farm owner's GrowerHub account. Check the greenhouse names, routines and the last reading from at least one sensor.
 3. Check the connection for every actuator. Zigbee2MQTT needs a reachable local coordinator. Each Grovika needs local MQTT support in its firmware and its own board profile. The cloud continues controlling the equipment during observation. Handover requires the entire farm to be ready and any active watering session to finish.
 4. Select **Transfer control to this server** in the local dashboard. After confirmation, choose a mode in the same section. Apply it immediately or schedule it for later. A pending change has a **Cancel** button. Once the equipment starts applying a change, its confirmation appears in the dashboard.
 

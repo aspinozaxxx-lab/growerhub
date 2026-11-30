@@ -23,6 +23,11 @@ public class FarmExecutionService {
     private final LocalFarmSettings local;
     private final Clock clock;
     private final java.nio.file.Path maintenanceBarrier;
+    @org.springframework.beans.factory.annotation.Value("${deployment.local.login-link-freshness}")
+    private java.time.Duration loginLinkFreshness;
+    public boolean recentContact(FarmExecutionEntity farm) {
+        return farm.lastContact != null && !farm.lastContact.isBefore(clock.instant().minus(loginLinkFreshness));
+    }
     private final SecureRandom random = new SecureRandom();
 
     public FarmExecutionService(FarmExecutionRepository farms, FarmExecutionTargetRepository targets,
@@ -249,6 +254,12 @@ public class FarmExecutionService {
         return linked(id,token,generation);
     }
     public boolean observeOnly() { return local.observeOnly(); }
+    public Set<String> registeredRoutes(int farmId) {
+        var routes = new TreeSet<String>();
+        for (var target : targets.findByFarmId(farmId)) if (!target.localOnly) routes.add(target.topicBase);
+        return routes;
+    }
+
     public boolean targetBelongs(int id,String topic) { return targets.findById(topic).map(t -> Objects.equals(t.farmId,id)).orElse(false); }
     public boolean updatesOnline() {
         return local.enabled() && farms.findAll().stream().noneMatch(f->"autonomous".equals(f.mode) ||

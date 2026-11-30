@@ -29,6 +29,7 @@ public class AuthService {
     private final UserAuthIdentityRepository identityRepository;
     private final UserRefreshTokenRepository refreshTokenRepository;
     private final PasswordHasher passwordHasher;
+    private final ru.growerhub.backend.auth.jpa.HomeAccountRepository homeAccounts;
     private final JwtService jwtService;
     private final RefreshTokenService refreshTokenService;
     private final UserFacade userFacade;
@@ -36,6 +37,7 @@ public class AuthService {
     public AuthService(
             UserAuthIdentityRepository identityRepository,
             UserRefreshTokenRepository refreshTokenRepository,
+            ru.growerhub.backend.auth.jpa.HomeAccountRepository homeAccounts,
             PasswordHasher passwordHasher,
             JwtService jwtService,
             RefreshTokenService refreshTokenService,
@@ -44,6 +46,7 @@ public class AuthService {
         this.identityRepository = identityRepository;
         this.refreshTokenRepository = refreshTokenRepository;
         this.passwordHasher = passwordHasher;
+        this.homeAccounts = homeAccounts;
         this.jwtService = jwtService;
         this.refreshTokenService = refreshTokenService;
         this.userFacade = userFacade;
@@ -60,13 +63,36 @@ public class AuthService {
         UserAuthIdentityEntity identity = identityRepository
                 .findByUserIdAndProvider(user.id(), PROVIDER_LOCAL)
                 .orElse(null);
-        if (identity == null) {
-            return null;
-        }
-        if (!passwordHasher.verify(password, identity.getPasswordHash())) {
-            return null;
-        }
-        return user.id();
+        if (identity != null && passwordHasher.verify(password, identity.getPasswordHash())) return user.id();
+        return homeAccounts.findById(user.id()).filter(a -> passwordHasher.verifyFarm(password, a.offlineVerifier))
+                .map(a -> a.userId).orElse(null);
+    }
+
+    public boolean hasHomeAccount() { return homeAccounts.count() != 0; }
+
+    public ru.growerhub.backend.auth.contract.HomeAccount farmOwner(Integer owner, java.util.UUID generation) {
+        var user = userFacade.getUser(owner);
+        if (user == null) throw new DomainException("not_found", "Владелец фермы не найден");
+        String verifier = user.active() ? identityRepository.findByUserIdAndProvider(owner, PROVIDER_LOCAL)
+                .map(identity -> passwordHasher.forFarm(identity.getPasswordHash(), generation)).orElse(null) : null;
+        return new ru.growerhub.backend.auth.contract.HomeAccount(owner, user.email(), user.username(), user.active(), verifier);
+    }
+
+    public void receiveFarmOwner(Integer owner, ru.growerhub.backend.auth.contract.HomeAccount profile) {
+        if (profile == null) return;
+        if (profile.subject() == null || profile.email() == null || profile.email().isBlank())
+            throw new DomainException("conflict", "Не удалось подтвердить профиль владельца");
+        var account = homeAccounts.findById(owner).orElseGet(ru.growerhub.backend.auth.jpa.HomeAccountEntity::new);
+        if (account.cloudSubject != null && !account.cloudSubject.equals(profile.subject()))
+            throw new DomainException("conflict", "К установке привязан другой владелец");
+        account.userId = owner;
+        account.cloudSubject = profile.subject();
+        account.offlineVerifier = profile.offlineVerifier();
+        homeAccounts.save(account);
+        var user = userFacade.getUser(owner);
+        if (!java.util.Objects.equals(user.email(), profile.email()) || !java.util.Objects.equals(user.username(), profile.username()))
+            userFacade.updateProfile(owner, profile.email(), profile.username(), null);
+        if (user.active() != profile.active()) userFacade.updateUser(owner, null, null, profile.active());
     }
 
     public AuthTokens issueAccessAndRefresh(Integer userId, HttpServletRequest request, HttpServletResponse response) {
@@ -157,6 +183,7 @@ public class AuthService {
     }
 
     public AuthUserProfile updateProfile(Integer userId, String email, String username, String timezone) {
+        if (email != null || username != null) requireAccountSettingsHere(userId);
         UserProfile updated = userFacade.updateProfile(userId, email, username, timezone);
         if (updated == null) {
             throw new DomainException("unauthorized", "Not authenticated");
@@ -164,7 +191,13 @@ public class AuthService {
         return toUserProfile(updated);
     }
 
+    private void requireAccountSettingsHere(Integer userId) {
+        if (userId != null && homeAccounts.existsById(userId))
+            throw new DomainException("conflict","Измените способы входа в профиле на сайте GrowerHub");
+    }
+
     public void changePassword(Integer userId, String currentPassword, String newPassword) {
+        requireAccountSettingsHere(userId);
         if (userId == null) {
             throw new DomainException("unauthorized", "Not authenticated");
         }
@@ -194,6 +227,7 @@ public class AuthService {
     }
 
     public AuthMethods configureLocal(Integer userId, String email, String password) {
+        requireAccountSettingsHere(userId);
         if (userId == null) {
             throw new DomainException("unauthorized", "Not authenticated");
         }
@@ -229,6 +263,7 @@ public class AuthService {
     }
 
     public AuthMethods deleteMethod(Integer userId, String provider) {
+        requireAccountSettingsHere(userId);
         if (userId == null) {
             throw new DomainException("unauthorized", "Not authenticated");
         }

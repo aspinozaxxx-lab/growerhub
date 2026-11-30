@@ -95,6 +95,13 @@ public class LocalFarmWorker {
                     farms.confirmCloudBoard(node, device);
             }
         }
+        try {
+            var samples = farms.localFarmReadings(node);
+            var ack = post(node,"report?observations",samples,ObservationReceipt.class,8192);
+            farms.confirmFarmReadings(node,samples,ack);
+        } catch (java.io.IOException | RuntimeException ex) {
+            log.debug("Farm readings exchange postponed farm={} reason={}",node.farmId(),ex.getClass().getSimpleName());
+        }
         var settings=farms.localFarmSettings(node);
         var confirmed=post(node,"settings",settings,SettingsReceipt.class,1048576);
         farms.receiveFarmSettings(node,settings,confirmed);
