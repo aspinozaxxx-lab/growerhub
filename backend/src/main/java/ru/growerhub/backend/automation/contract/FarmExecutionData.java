@@ -20,16 +20,10 @@ public final class FarmExecutionData {
     public record LoginNode(NodeWork node, Integer ownerId) {}
     public record Policy(UUID id,String mode,long revision,List<String> devices) {}
     public record Recovery(UUID change,boolean oldExecutorDisconnected) {}
-    public record SettingsExchange(UUID generation, ObjectNode base, ObjectNode current,
-                                   List<ru.growerhub.backend.common.contract.FarmReading> readings) {
-        public SettingsExchange(UUID generation, ObjectNode base, ObjectNode current) { this(generation, base, current, null); }
-    }
-    public record SettingsReceipt(UUID generation, ObjectNode changes, ObjectNode baseline, ObjectNode conflicts,
-                                  ru.growerhub.backend.auth.contract.HomeAccount owner) {
-        public SettingsReceipt(UUID generation, ObjectNode changes, ObjectNode baseline, ObjectNode conflicts) {
-            this(generation, changes, baseline, conflicts, null);
-        }
-    }
+    public record SettingsExchange(UUID generation, ObjectNode base, ObjectNode current) {}
+    public record SettingsReceipt(UUID generation, ObjectNode changes, ObjectNode baseline, ObjectNode conflicts) {}
+    public record Observations(UUID generation, List<ru.growerhub.backend.common.contract.FarmReading> readings) {}
+    public record ObservationReceipt(UUID generation, ru.growerhub.backend.auth.contract.HomeAccount owner) {}
     public record Resolution(String path,boolean useLocal,ObjectNode expected) {}
     public record Report(UUID generation, String mode, long revision, UUID appliedChange, List<String> commissionedBoards) {
         public Report(UUID generation, String mode, long revision, UUID appliedChange) {
