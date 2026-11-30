@@ -14,6 +14,7 @@ import {
   deleteGreenhouse,
   deleteUserFarm,
   fetchFarmsOverview,
+  farmExecutionRequest,
   updateGreenhouse,
   updateUserFarm,
   updateFarmWeatherLocation,
@@ -66,6 +67,21 @@ describe('FarmZonesSettings', () => {
         }] },
       ],
     });
+  });
+
+  it('pokazyvaet svyaz, vremya i domashnij kabinet do raskrytiya nastroek', async () => {
+    const contact = '2026-11-30T09:45:10Z';
+    const home = 'https://192.168.1.20:8443/app/';
+    farmExecutionRequest.mockResolvedValueOnce({
+      mode: 'reliability', authority: 'local', linked: true, pending: [], connection: 'offline',
+      lastContact: contact, homeUrl: home,
+    });
+    render(<FarmZonesSettings />);
+    expect(await screen.findByText('Связь с облаком потеряна')).toBeVisible();
+    const link = screen.getByRole('link', { name: 'Открыть домашний GrowerHub' });
+    expect(link).toHaveAttribute('href', home);
+    expect(link.closest('section').querySelector('time')).toHaveAttribute('datetime', contact);
+    expect(link.closest('section').querySelector('details')).not.toHaveAttribute('open');
   });
 
   afterEach(() => {

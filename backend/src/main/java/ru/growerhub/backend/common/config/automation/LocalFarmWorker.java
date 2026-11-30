@@ -28,11 +28,13 @@ public class LocalFarmWorker {
     private final Clock clock;
     private final HttpClient client;
     private final URI gateway;
+    private final String homeOrigin;
     private final Duration timeout;
 
     public LocalFarmWorker(AutomationFacade farms,DeviceFacade devices,ObjectProvider<MqttPublisher> mqtt,ObjectMapper json,Clock clock,
-            @Value("${deployment.local.gateway}") URI gateway,@Value("${deployment.local.exchange-timeout}") Duration timeout) {
+            @Value("${server.publicBaseUrl}") String homeOrigin, @Value("${deployment.local.gateway}") URI gateway,@Value("${deployment.local.exchange-timeout}") Duration timeout) {
         this.farms=farms; this.devices=devices; this.mqtt=mqtt; this.json=json; this.clock=clock;
+        this.homeOrigin=ru.growerhub.backend.common.util.HomeWebOrigin.optional(homeOrigin);
         this.gateway=gateway; this.timeout=timeout;
         this.client=HttpClient.newBuilder().connectTimeout(timeout).followRedirects(HttpClient.Redirect.NEVER).build();
     }
@@ -78,7 +80,7 @@ public class LocalFarmWorker {
             int first = Math.floorMod(clock.instant().getEpochSecond()/30, groups)*64;
             batch = commissioned.subList(first, Math.min(first+64, commissioned.size()));
         }
-        var receipt=post(node,"report",new Report(node.generation(),node.mode(),node.revision(),node.applied(),batch));
+        var receipt=post(node,"report",new Report(node.generation(),node.mode(),node.revision(),node.applied(),batch,homeOrigin));
         farms.receiveFarmReceipt(node,receipt);
         if (!"local".equals(node.authority()) || "autonomous".equals(node.mode())) return;
         for (var planned : receipt.pending()) {
@@ -97,8 +99,20 @@ public class LocalFarmWorker {
         }
         try {
             var samples = farms.localFarmReadings(node);
-            var ack = post(node,"report?observations",samples,ObservationReceipt.class,8192);
+            long started = System.nanoTime();
+            var ack = post(node,"report?observations",samples,ObservationReceipt.class,32768);
+            if (node.generation().equals(ack.generation()) && Long.valueOf(node.revision()).equals(ack.revision()) && ack.windows() != null) {
+                for (var window : ack.windows()) {
+                    if (window.validForMillis() <= 0 || window.validForMillis() > 60000) continue;
+                    try {
+                        farms.applyCoordinatorJoin(node, window, started + Duration.ofMillis(window.validForMillis()).toNanos());
+                    } catch (RuntimeException e) { log.debug("Komanda sopryazheniya otklonena farm={}",node.farmId()); }
+                }
+            }
             farms.confirmFarmReadings(node,samples,ack);
+            if (node.generation().equals(ack.generation()) && Long.valueOf(node.revision()).equals(ack.revision()) && ack.inventories()!=null) {
+                for (var request : ack.inventories()) sendInventory(node, request);
+            }
         } catch (java.io.IOException | RuntimeException ex) {
             log.debug("Farm readings exchange postponed farm={} reason={}",node.farmId(),ex.getClass().getSimpleName());
         }
@@ -106,6 +120,25 @@ public class LocalFarmWorker {
         var confirmed=post(node,"settings",settings,SettingsReceipt.class,1048576);
         farms.receiveFarmSettings(node,settings,confirmed);
     }
+    private void sendInventory(NodeWork node, InventoryRequest request) throws Exception {
+        var devices = farms.localCoordinatorInventory(node, request);
+        int start = 0;
+        do {
+            int end = start;
+            int bytes = 0;
+            while (end < devices.size() && end - start < 32) {
+                int size = json.writeValueAsBytes(devices.get(end)).length;
+                if (size > 900000) throw new java.io.IOException("Inventory item too large");
+                if (end > start && bytes + size > 900000) break;
+                bytes += size;
+                end++;
+            }
+            post(node,"report?zigbee-catalog",new InventoryPage(node.generation(),node.revision(),request,
+                    devices.subList(start,end),end == devices.size()),Boolean.class,32);
+            start = end;
+        } while (start < devices.size());
+    }
+
     private boolean boardPolicyConfirmed(String device, String mode, long revision, String correlation) {
         var state = devices.getShadowState(device);
         var firmware = devices.getFirmwareStatus(device);

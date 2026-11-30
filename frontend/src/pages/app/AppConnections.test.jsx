@@ -13,7 +13,7 @@ vi.mock('../../utils/analytics', () => ({ trackProductGoal: vi.fn() }));
 vi.mock('../../api/selfService', () => ({
   archiveCoordinator: vi.fn(), createCoordinator: vi.fn(),
   fetchCoordinators: vi.fn(), rotateCoordinatorCredentials: vi.fn(),
-  fetchCoordinatorOverview: vi.fn(), enablePermitJoin: vi.fn(),
+  fetchCoordinatorOverview: vi.fn(), fetchCoordinatorPairing: vi.fn(), enablePermitJoin: vi.fn(),
 }));
 vi.mock('../../api/pushokConnection', () => ({
   fetchPushokAvailability: vi.fn(), fetchPushokConnection: vi.fn(),
@@ -42,6 +42,23 @@ afterEach(async () => {
 });
 
 describe('AppConnections', () => {
+  it('ispolzuet domashnij marshrut kogda pryamoj MQTT otklyuchen', async () => {
+    const home = { state: 'online', open: false };
+    api.fetchCoordinators.mockResolvedValue([{ ...coordinator, home_pairing: home }]);
+    api.fetchCoordinatorPairing.mockResolvedValue(home);
+    api.enablePermitJoin.mockResolvedValue({});
+    renderPage();
+    expect(await screen.findByText('В сети через домашний сервер')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить Zigbee-устройство' }));
+    const dialog = within(screen.getByRole('dialog'));
+    const open = dialog.getByRole('button', { name: 'Включить сопряжение на 3 минуты' });
+    await waitFor(() => expect(open).toBeEnabled());
+    api.fetchCoordinatorPairing.mockResolvedValue({ ...home, open: true, endsAt: Date.now() + 180000 });
+    fireEvent.click(open);
+    await waitFor(() => expect(api.enablePermitJoin).toHaveBeenCalledWith(coordinator.id, 180));
+    expect(await dialog.findByText(/Сопряжение открыто до/)).toBeVisible();
+    expect(api.fetchCoordinatorOverview).not.toHaveBeenCalled();
+  });
   it('otkryvaet i zakryvaet set tolko vybrannogo koordinatora posle podtverzhdeniya ot Z2M', async () => {
     const pending = { id: 'new-z2m', name: 'Second network', status: 'PROVISIONING', device_count: 0 };
     api.fetchCoordinators.mockResolvedValue([{ ...coordinator, status: 'ONLINE' }, pending]);

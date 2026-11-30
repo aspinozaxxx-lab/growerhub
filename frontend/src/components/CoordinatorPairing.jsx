@@ -1,16 +1,23 @@
 import { useEffect, useState } from 'react';
-import { enablePermitJoin, fetchCoordinatorOverview } from '../api/selfService';
+import { enablePermitJoin, fetchCoordinatorOverview, fetchCoordinatorPairing } from '../api/selfService';
 import { translateApp } from '../locales/i18n';
 import { formatTimeHHMM } from '../utils/formatters';
 import Button from './ui/Button';
 import Modal from './ui/Modal';
 
 const PAIRING_SECONDS = 180;
+const homeStates = {
+  online: 'В сети через домашний сервер', offline: 'Координатор вне сети',
+  disconnected: 'Нет связи с домашним сервером', waiting: 'Ждём сведений от домашнего сервера',
+  autonomous: 'Ферма переведена в автономный режим', transition: 'Идёт передача управления',
+};
+export const homePairingLabel = state => translateApp(homeStates[state] || 'Статус неизвестен');
 
 const pairingOpen = (bridge) => bridge?.permit_join === true
   && (bridge.permit_join_end == null || bridge.permit_join_end > Date.now());
 
 export default function CoordinatorPairing({ coordinator, onClose }) {
+  const home = Boolean(coordinator.home_pairing);
   const [bridge, setBridge] = useState(null);
   const [sending, setSending] = useState(false);
   const [request, setRequest] = useState(null);
@@ -22,11 +29,17 @@ export default function CoordinatorPairing({ coordinator, onClose }) {
     let poll;
     const refresh = async () => {
       try {
-        const overview = await fetchCoordinatorOverview(coordinator.id, { signal: controller.signal });
+        let next;
+        if (home) {
+          const status = await fetchCoordinatorPairing(coordinator.id, { signal: controller.signal });
+          next = { state: status?.state, permit_join: status?.open, permit_join_end: status?.endsAt };
+        } else {
+          next = (await fetchCoordinatorOverview(coordinator.id, { signal: controller.signal })).bridge;
+        }
         if (controller.signal.aborted) return;
-        setBridge(overview.bridge);
+        setBridge(next);
         setReadError('');
-        if (request && overview.bridge?.permit_join === request.open && pairingOpen(overview.bridge) === request.open) {
+        if (request && next?.permit_join === request.open && pairingOpen(next) === request.open) {
           setRequest(null);
           setCommandError('');
         }
@@ -39,16 +52,17 @@ export default function CoordinatorPairing({ coordinator, onClose }) {
     refresh();
     const timeout = request && window.setTimeout(() => {
       setCommandError(translateApp('Координатор пока не подтвердил команду. Проверьте связь с Zigbee2MQTT.'));
-    }, 15000);
+    }, home ? 40000 : 15000);
     return () => {
       controller.abort();
       window.clearTimeout(poll);
       window.clearTimeout(timeout);
     };
-  }, [coordinator.id, request]);
+  }, [coordinator.id, home, request]);
 
   const open = pairingOpen(bridge);
-  const reachable = ['PROVISIONING', 'ONLINE'].includes(coordinator.status) && bridge?.state !== 'offline';
+  const reachable = home ? bridge?.state === 'online' && typeof bridge.permit_join === 'boolean'
+    : ['PROVISIONING', 'ONLINE'].includes(coordinator.status) && bridge?.state !== 'offline';
   const waiting = Boolean(request && !commandError);
   const send = async () => {
     setSending(true);
@@ -65,7 +79,8 @@ export default function CoordinatorPairing({ coordinator, onClose }) {
   };
 
   let message = translateApp('Включите сопряжение, затем переведите датчик или розетку в режим подключения по инструкции устройства.');
-  if (!reachable) message = translateApp('Координатор вне сети. Проверьте подключение Zigbee2MQTT.');
+  if (home && !reachable) message = homePairingLabel(bridge?.state ?? coordinator.home_pairing.state);
+  else if (!reachable) message = translateApp('Координатор вне сети. Проверьте подключение Zigbee2MQTT.');
   else if (waiting) message = translateApp('Команда отправлена. Ждём подтверждения Zigbee2MQTT.');
   else if (!bridge) message = translateApp('Проверяем состояние сопряжения…');
   else if (open) message = bridge.permit_join_end
