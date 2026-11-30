@@ -35,6 +35,10 @@ import ru.growerhub.backend.automation.engine.WateringPlanEngine;
 import ru.growerhub.backend.automation.engine.RuleService;
 import ru.growerhub.backend.automation.engine.ControlService;
 import ru.growerhub.backend.automation.engine.FarmExecutionService;
+import ru.growerhub.backend.automation.engine.FarmCoordinatorPairing;
+import ru.growerhub.backend.zigbee.contract.ZigbeePairing;
+import ru.growerhub.backend.zigbee.contract.ZigbeeCoordinatorSummary;
+import ru.growerhub.backend.zigbee.contract.ZigbeeCommandPublishResult;
 import ru.growerhub.backend.automation.engine.FarmConfigurationService;
 import ru.growerhub.backend.automation.engine.FarmReleaseService;
 import ru.growerhub.backend.automation.engine.FarmTransferService;
@@ -156,6 +160,7 @@ public class AutomationFacade {
     private final RuleService rules;
     private final ControlService controls;
     private final FarmExecutionService execution;
+    private final FarmCoordinatorPairing pairing;
     private final ru.growerhub.backend.auth.AuthFacade homeAuth;
     private final int readingBatchSize;
     private final java.time.Duration readingClockTolerance;
@@ -168,6 +173,7 @@ public class AutomationFacade {
             @org.springframework.context.annotation.Lazy ru.growerhub.backend.auth.AuthFacade homeAuth,
             @org.springframework.beans.factory.annotation.Value("${deployment.local.reading-batch-size}") int readingBatchSize,
             @org.springframework.beans.factory.annotation.Value("${deployment.local.reading-clock-tolerance}") java.time.Duration readingClockTolerance,
+            FarmCoordinatorPairing pairing,
             AutomationRoomRepository roomRepository,
             AutomationBoxRepository boxRepository,
             AutomationBoxPlantRepository boxPlantRepository,
@@ -190,6 +196,7 @@ public class AutomationFacade {
             WeatherSettings weatherSettings, WeatherForecastGateway weatherForecast, ObjectProvider<DemoFacade> demos, RuleService rules, ControlService controls, FarmExecutionService execution, FarmConfigurationService farmConfiguration, FarmReleaseService farmReleases, FarmExecutionData.PairingGateway pairingGateway, FarmTransferService farmTransfer
     ) {
         this.homeAuth = homeAuth;
+        this.pairing = pairing;
         this.readingBatchSize = readingBatchSize;
         this.readingClockTolerance = readingClockTolerance;
         this.roomRepository = roomRepository;
@@ -474,21 +481,86 @@ public class AutomationFacade {
         farmConfiguration.received(execution.settingsLocal(node.farmId(),node.generation()),owner,sent,receipt);
     }
 
+    public List<FarmExecutionData.PairingCoordinator> pairingCoordinators(AuthenticatedUser user) {
+        return zigbeeFacade.listCoordinators(user).stream()
+                .map(c -> new FarmExecutionData.PairingCoordinator(c, homePairing(c))).toList();
+    }
+
+    private ZigbeePairing homePairing(ZigbeeCoordinatorSummary coordinator) {
+        var farm = execution.homeRoute(coordinator.baseTopic());
+        return farm == null ? null : pairing.status(farm, coordinator.id(), execution.recentContact(farm));
+    }
+
+    public ZigbeePairing coordinatorPairing(AuthenticatedUser owner, UUID id) {
+        var coordinator = zigbeeFacade.getCoordinator(owner, id);
+        var home = homePairing(coordinator);
+        return home != null ? home : zigbeeFacade.farmPairing(coordinator.baseTopic(), owner.id());
+    }
+
+    public ZigbeeCommandPublishResult requestCoordinatorJoin(AuthenticatedUser user, UUID id, Integer seconds) {
+        var c = zigbeeFacade.getCoordinator(user, id);
+        var home = execution.homeRoute(c.baseTopic());
+        if (home == null) return zigbeeFacade.permitJoin(user, id, seconds);
+        var farm = execution.ownedRecord(home.farmId, user);
+        execution.sharedTarget(farm.farmId, c.baseTopic());
+        pairing.request(farm, id, zigbeeFacade.pairingSeconds(seconds), execution.recentContact(farm));
+        return new ZigbeeCommandPublishResult("Waiting for the home coordinator", null);
+    }
+
+    public void applyCoordinatorJoin(FarmExecutionData.NodeWork node, FarmExecutionData.JoinWindow window, long deadlineNanos) {
+        var farm = execution.settingsLocal(node.farmId(), node.generation());
+        if (farm.revision != node.revision() || execution.localPolicy(farm.farmId) != null) return;
+        var owner = new AuthenticatedUser(requireRoom(farm.farmId).getUserId(),"user");
+        var c = zigbeeFacade.getCoordinator(owner, window.coordinator());
+        execution.sharedTarget(farm.farmId, c.baseTopic());
+        var bridge = zigbeeFacade.farmPairing(c.baseTopic(), owner.id());
+        if (bridge != null && "online".equals(bridge.state()) && System.nanoTime() - deadlineNanos < 0)
+            zigbeeFacade.permitJoin(owner, c.id(), window.seconds());
+    }
+
+    public List<Map<String,Object>> localCoordinatorInventory(FarmExecutionData.NodeWork node, FarmExecutionData.InventoryRequest request) {
+        var farm = execution.settingsLocal(node.farmId(), node.generation());
+        if (farm.revision != node.revision()) throw new DomainException("conflict","Режим фермы изменился");
+        var owner = new AuthenticatedUser(requireRoom(farm.farmId).getUserId(),"user");
+        var c = zigbeeFacade.getCoordinator(owner, request.coordinator());
+        execution.sharedTarget(farm.farmId, c.baseTopic());
+        return zigbeeFacade.farmInventory(owner, c.id(), request.hash());
+    }
+
+    public boolean acceptCoordinatorInventory(int id,String link,FarmExecutionData.InventoryPage page) {
+        if (page == null || page.inventory() == null || page.inventory().hash() == null ||
+                !page.inventory().hash().matches("[a-f0-9]{64}") || page.devices() == null || page.devices().size() > 32)
+            throw new DomainException("bad_request","Некорректный список устройств координатора");
+        var farm = execution.settingsCloud(id,link,page.generation());
+        if (farm.revision != page.revision()) throw new DomainException("conflict","Режим фермы изменился");
+        var owner = new AuthenticatedUser(requireRoom(id).getUserId(),"user");
+        var c = zigbeeFacade.getCoordinator(owner, page.inventory().coordinator());
+        var target = execution.sharedTarget(id, c.baseTopic());
+        if (!Objects.equals(pairing.status(farm, c.id(), true).inventoryHash(), page.inventory().hash()))
+            throw new DomainException("conflict","Список устройств координатора изменился");
+        zigbeeFacade.importFarmDevices(owner, c.id(), page.devices(), LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC));
+        if (page.last()) target.inventoryHash = page.inventory().hash();
+        return true;
+    }
+
     public FarmExecutionData.Observations localFarmReadings(FarmExecutionData.NodeWork node) {
         var farm = execution.settingsLocal(node.farmId(),node.generation());
         var owner = requireRoom(node.farmId()).getUserId();
+        var peers = new ArrayList<ZigbeePairing>();
         var readings = new java.util.TreeMap<String,ru.growerhub.backend.common.contract.FarmReading>();
         for (String route : execution.registeredRoutes(node.farmId())) {
             if (route.startsWith("gh/dev/")) {
                 var reading = deviceFacade.farmReading(route.substring("gh/dev/".length()), owner);
                 if (reading != null) readings.put(reading.key(), reading);
             } else {
+                var peer = zigbeeFacade.farmPairing(route, owner);
+                if (peer != null) peers.add(peer);
                 for (var reading : zigbeeFacade.farmReadings(route, owner)) readings.put(reading.key(), reading);
             }
         }
         var ordered = farm.readingCursor == null ? readings : readings.tailMap(farm.readingCursor, false);
         var page = (ordered.isEmpty() ? readings : ordered).values().stream().limit(readingBatchSize).toList();
-        return new FarmExecutionData.Observations(farm.generation,page);
+        return new FarmExecutionData.Observations(farm.generation,page,farm.revision,peers);
     }
 
     public FarmExecutionData.ObservationReceipt acceptFarmReadings(int id,String token,FarmExecutionData.Observations payload) {
@@ -505,7 +577,24 @@ public class AutomationFacade {
                 deviceFacade.receiveFarmReading(reading.route().substring("gh/dev/".length()), owner, reading);
             else if (reading.ieee() != null) zigbeeFacade.receiveFarmReading(owner, reading);
         }
-        return new FarmExecutionData.ObservationReceipt(farm.generation, homeAuth.farmOwner(owner,farm.generation));
+        var windows = new ArrayList<FarmExecutionData.JoinWindow>();
+        var inventories = new ArrayList<FarmExecutionData.InventoryRequest>();
+        if (Objects.equals(payload.revision(), farm.revision) && payload.coordinators() != null && !payload.coordinators().isEmpty()) {
+            var coords = zigbeeFacade.farmCoordinatorRoutes(owner, routes);
+            var seen = new HashSet<UUID>();
+            for (var peer : payload.coordinators()) {
+                if (peer == null || !coords.containsKey(peer.coordinator()) || !seen.add(peer.coordinator())
+                        || !("online".equals(peer.state()) || "offline".equals(peer.state()))) continue;
+                var delivery = pairing.observe(farm, peer);
+                if (delivery != null) windows.add(delivery);
+                var target = execution.sharedTarget(id, coords.get(peer.coordinator()));
+                if (peer.inventoryHash() != null && peer.inventoryHash().matches("[0-9a-f]{64}")
+                        && !peer.inventoryHash().equals(target.inventoryHash))
+                    inventories.add(new FarmExecutionData.InventoryRequest(peer.coordinator(), peer.inventoryHash()));
+            }
+        }
+        return new FarmExecutionData.ObservationReceipt(farm.generation, homeAuth.farmOwner(owner,farm.generation),
+                farm.revision, windows, inventories);
     }
 
     public void confirmFarmReadings(FarmExecutionData.NodeWork node,FarmExecutionData.Observations sent,FarmExecutionData.ObservationReceipt receipt) {

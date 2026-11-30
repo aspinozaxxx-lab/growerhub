@@ -31,10 +31,10 @@ class HomeSignInTest {
     }
 
     @Test void validatesCanonicalLanOrigin() {
-        assertEquals("https://192.168.2.7:8443",HomeSignInService.lanOrigin("https://192.168.2.7:8443/"));
+        assertEquals("https://192.168.2.7:8443",ru.growerhub.backend.common.util.HomeWebOrigin.require("https://192.168.2.7:8443/"));
         for (String url:List.of("https://example.org","http://10.2.3.4","https://127.0.0.1","https://192.168.0.999",
                 "https://192.168.1.3/path","https://user@192.168.1.3","https://192.168.1.3?return=test"))
-            assertThrows(DomainException.class,()->HomeSignInService.lanOrigin(url));
+            assertThrows(DomainException.class,()->ru.growerhub.backend.common.util.HomeWebOrigin.require(url));
     }
 
     @Test void onlyThePairedOwnerAndInitiatingBrowserCanCompleteTheFlow() {

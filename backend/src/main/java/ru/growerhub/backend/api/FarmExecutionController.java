@@ -70,7 +70,7 @@ public class FarmExecutionController {
     public ResponseEntity<Pairing> pair(@PathVariable int farm, @AuthenticationPrincipal AuthenticatedUser user) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(automation.pairFarmNode(farm,user));
     }
-    @PostMapping(value="/api/farm-node/{farm}/report", params={"!home-login","!observations"})
+    @PostMapping(value="/api/farm-node/{farm}/report", params={"!home-login","!observations","!zigbee-catalog"})
     public Receipt report(@PathVariable int farm, @RequestHeader(value="X-Farm-Link",required=false) String link, @RequestBody Report report) {
         return automation.receiveFarmReport(farm,link,report);
     }
@@ -100,10 +100,16 @@ public class FarmExecutionController {
     public Receipt claim(@PathVariable int farm,@RequestHeader(value="X-Farm-Link",required=false) String link,@RequestBody Transition change) {
         return automation.claimRemoteChange(farm,link,change);
     }
-    @PostMapping(value="/api/farm-node/{farm}/report",params={"observations","!home-login"})
+    @PostMapping(value="/api/farm-node/{farm}/report",params={"observations","!home-login","!zigbee-catalog"})
     public ResponseEntity<ObservationReceipt> observations(@PathVariable int farm,@RequestHeader("X-Farm-Link") String link,
             @RequestBody Observations payload) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(automation.acceptFarmReadings(farm,link,payload));
+    }
+
+    @PostMapping(value="/api/farm-node/{farm}/report",params={"zigbee-catalog","!home-login","!observations"})
+    public boolean coordinatorInventory(@PathVariable int farm,@RequestHeader("X-Farm-Link") String link,
+            @RequestBody InventoryPage page) {
+        return automation.acceptCoordinatorInventory(farm,link,page);
     }
 
     @PostMapping("/api/farm-node/{farm}/settings")

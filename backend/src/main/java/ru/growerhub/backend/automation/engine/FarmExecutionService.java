@@ -65,13 +65,25 @@ public class FarmExecutionService {
         return changes.findByFarmIdAndGenerationAndStatusOrderByRequestedAtDesc(f.farmId,f.generation,"applying")
                 .stream().map(c->new Change(c.id,c.mode,c.requestedAt,c.applyAfter)).toList();
     }
+    private String connection(FarmExecutionEntity f) {
+        if (f.linkHash == null) return "unlinked";
+        if ("autonomous".equals(f.mode)) return "paused";
+        if (f.lastContact == null) return "waiting";
+        return recentContact(f) ? "online" : "offline";
+    }
+    public FarmExecutionEntity homeRoute(String topic) {
+        if (local.enabled()) return null;
+        return targets.findById(topic).flatMap(t -> farms.findById(t.farmId))
+                .filter(f -> !"cloud".equals(f.authority)).orElse(null);
+    }
     private Status view(FarmExecutionEntity f) {
-        return new Status(f.farmId,local.enabled(),local.observeOnly(),f.authority,f.mode,f.revision,f.lastContact,pending(f),applying(f),f.linkHash!=null,local.enabled() ? localOnlyBoards(f.farmId) : List.of());
+        return new Status(f.farmId,local.enabled(),local.observeOnly(),f.authority,f.mode,f.revision,f.lastContact,pending(f),applying(f),f.linkHash!=null,local.enabled() ? localOnlyBoards(f.farmId) : List.of(),
+                connection(f), f.linkHash == null || f.homeOrigin == null ? null : f.homeOrigin+"/app/");
     }
     public Status status(int id, AuthenticatedUser user) {
         own(id, user, false);
         return farms.findById(id).map(this::view).orElseGet(() -> new Status(id,local.enabled(),local.observeOnly(),
-                local.enabled() ? "unassigned" : "cloud", local.enabled() ? "observation" : "cloud",0,null,List.of(),List.of(),false,List.of()));
+                local.enabled() ? "unassigned" : "cloud", local.enabled() ? "observation" : "cloud",0,null,List.of(),List.of(),false,List.of(),"unlinked",null));
     }
     public Status plan(int id, AuthenticatedUser user, Plan request) {
         own(id, user, true);
@@ -128,7 +140,7 @@ public class FarmExecutionService {
             if (route.farmId != null && route.farmId != id) throw conflict("Координатор или Grovika уже переданы другой ферме");
             route.topicBase = topic; route.farmId = id; targets.save(route);
         }
-        f.generation = UUID.randomUUID(); f.linkHash = digest(token); f.lastContact = null;
+        f.generation = UUID.randomUUID(); f.linkHash = digest(token); f.lastContact = null; f.homeOrigin = null;
         f.checkpoint=null; f.settingsBase=null; f.settingsConflicts=null;
         f.pairingCodeHash=null; f.pairingCodeUntil=null;
         return new Pairing(id, f.generation, token);
@@ -169,7 +181,7 @@ public class FarmExecutionService {
         var f = record(id);
         if (!"unassigned".equals(f.authority) && !f.generation.equals(p.generation()))
             throw conflict("Сначала завершите возврат этой фермы в облако");
-        if (!f.generation.equals(p.generation())) { f.checkpoint=null; f.settingsBase=null; f.settingsConflicts=null; }
+        if (!f.generation.equals(p.generation())) { f.checkpoint=null; f.settingsBase=null; f.settingsConflicts=null; f.homeOrigin=null; f.lastContact=null; }
         f.generation = p.generation(); f.linkHash = digest(p.token()); f.nodeToken = p.token();
         return view(f);
     }
@@ -188,6 +200,7 @@ public class FarmExecutionService {
                 if (row.baseRevision<f.revision && row.mode.equals(r.mode())) row.status="superseded";
                 else if (row.baseRevision<f.revision && !"cloud".equals(row.mode)) row.baseRevision=f.revision;
         }
+        f.homeOrigin = ru.growerhub.backend.common.util.HomeWebOrigin.optional(r.homeOrigin());
         f.lastContact = clock.instant();
         return new Receipt(f.generation, f.authority, f.mode, f.revision,f.lastContact,outstanding(f));
     }
@@ -215,7 +228,7 @@ public class FarmExecutionService {
         own(id,owner,true);
         var farm=record(id);
         if (local.enabled() || !"fenced".equals(farm.authority)) throw conflict("Передача уже изменилась");
-        farm.generation=UUID.randomUUID(); farm.checkpoint=null; farm.linkHash=null; farm.lastContact=null;
+        farm.generation=UUID.randomUUID(); farm.checkpoint=null; farm.linkHash=null; farm.lastContact=null; farm.homeOrigin=null;
         farm.pairingCodeHash=null; farm.pairingCodeUntil=null; farm.authority="cloud"; farm.mode="cloud"; farm.revision++;
         return view(farm);
     }
@@ -260,6 +273,10 @@ public class FarmExecutionService {
         return routes;
     }
 
+    public FarmExecutionTargetEntity sharedTarget(int id, String topic) {
+        return targets.findById(topic).filter(t -> !t.localOnly && t.farmId == id)
+                .orElseThrow(() -> new DomainException("not_found","Координатор не найден"));
+    }
     public boolean targetBelongs(int id,String topic) { return targets.findById(topic).map(t -> Objects.equals(t.farmId,id)).orElse(false); }
     public boolean updatesOnline() {
         return local.enabled() && farms.findAll().stream().noneMatch(f->"autonomous".equals(f.mode) ||
@@ -411,7 +428,7 @@ public class FarmExecutionService {
         recoveryRequested(id,user,request);
         var f=record(id);
         for (var c : pendingRows(f)) c.status=c.id.equals(request.change()) ? "applied" : "superseded";
-        f.generation=UUID.randomUUID(); f.linkHash=null; f.checkpoint=null; f.authority="cloud";
+        f.generation=UUID.randomUUID(); f.linkHash=null; f.checkpoint=null; f.homeOrigin=null; f.lastContact=null; f.authority="cloud";
         f.mode="cloud"; f.revision++; f.acceptedChange=request.change();
         return view(f);
     }

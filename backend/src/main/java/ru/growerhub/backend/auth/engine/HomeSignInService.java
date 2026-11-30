@@ -1,6 +1,7 @@
 package ru.growerhub.backend.auth.engine;
 
 import java.net.URI;
+import static ru.growerhub.backend.common.util.HomeWebOrigin.require;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.time.*;
@@ -63,29 +64,10 @@ public class HomeSignInService {
                 MessageDigest.isEqual(hash(value).getBytes(StandardCharsets.US_ASCII), expected.getBytes(StandardCharsets.US_ASCII));
     }
 
-    static String lanOrigin(String text) {
-        try {
-            URI uri = URI.create(text);
-            if (!"https".equals(uri.getScheme()) || uri.getUserInfo()!=null || uri.getRawQuery()!=null || uri.getRawFragment()!=null
-                    || !(uri.getRawPath().isEmpty() || "/".equals(uri.getRawPath())) || uri.getPort()==0 || uri.getPort()>65535)
-                throw new IllegalArgumentException();
-            String[] octets = uri.getHost().split("\\.",-1);
-            if (octets.length!=4) throw new IllegalArgumentException();
-            int[] ip = new int[4];
-            for (int i=0; i<4; i++) {
-                if (!octets[i].matches("0|[1-9][0-9]{0,2}") || (ip[i]=Integer.parseInt(octets[i]))>255)
-                    throw new IllegalArgumentException();
-            }
-            if (!(ip[0]==10 || ip[0]==172 && ip[1]>=16 && ip[1]<=31 || ip[0]==192 && ip[1]==168))
-                throw new IllegalArgumentException();
-            return "https://"+String.join(".",octets)+(uri.getPort()>0 && uri.getPort()!=443 ? ":"+uri.getPort() : "");
-        } catch (RuntimeException e) { throw new DomainException("bad_request","Для домашнего входа нужен HTTPS-адрес в локальной сети"); }
-    }
-
     public HomeSignIn.BrowserStart start() {
         var home = node().node();
         String verifier = secret();
-        var id = gateway.register(home.farmId(),home.token(),new HomeSignIn.Start(home.generation(),hash(verifier),lanOrigin(localOrigin.toString())));
+        var id = gateway.register(home.farmId(),home.token(),new HomeSignIn.Start(home.generation(),hash(verifier),require(localOrigin.toString())));
         if (id == null || id.id() == null) throw unavailable();
         return new HomeSignIn.BrowserStart(cloudOrigin.resolve("/app/home-login/?request="+id.id()).toString(),id.id()+"."+verifier);
     }
@@ -99,7 +81,7 @@ public class HomeSignInService {
             throw new DomainException("too_many_requests","Слишком много открытых запросов входа. Попробуйте позже");
         var row = new HomeLoginRequestEntity();
         row.id=UUID.randomUUID(); row.ownerId=owner; row.farmId=farm; row.generation=start.generation();
-        row.challenge=start.challenge(); row.returnOrigin=lanOrigin(start.origin()); row.expiresAt=now.plus(ttl);
+        row.challenge=start.challenge(); row.returnOrigin=require(start.origin()); row.expiresAt=now.plus(ttl);
         requests.save(row);
         return new HomeSignIn.RequestId(row.id);
     }

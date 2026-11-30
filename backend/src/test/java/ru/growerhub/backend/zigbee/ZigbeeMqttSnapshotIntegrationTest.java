@@ -258,6 +258,24 @@ class ZigbeeMqttSnapshotIntegrationTest extends IntegrationTestBase {
                 c.getBaseTopic() + "/" + name, name, name, objectMapper.writeValueAsString(payload), payload, at, retained));
     }
 
+    @Test
+    void importsPairedDeviceWithoutOpeningDirectCloudRoute() {
+        var coord = coordinator("home-catalog");
+        var owner = new AuthenticatedUser(901, "user");
+        var item = Map.<String,Object>of("ieee_address","0x000000000000000a","friendly_name","Window",
+                "type","EndDevice","supported",true,"unrelated","ignored");
+        var now = LocalDateTime.of(2026,11,30,10,0);
+        zigbeeFacade.importFarmDevices(owner, coord.getPublicId(), List.of(item), now);
+        zigbeeFacade.importFarmDevices(owner, coord.getPublicId(), List.of(item), now);
+        var list = zigbeeFacade.getOverview(owner, coord.getPublicId()).devices();
+        Assertions.assertEquals(1,list.size());
+        Assertions.assertEquals("Window",list.getFirst().friendlyName());
+        Assertions.assertNull(list.getFirst().lastStateAt());
+        Assertions.assertNull(coordinatorRepository.findById(coord.getId()).orElseThrow().getLastSeenAt());
+        Assertions.assertThrows(ru.growerhub.backend.common.contract.DomainException.class,
+                () -> zigbeeFacade.importFarmDevices(new AuthenticatedUser(902,"user"),coord.getPublicId(),List.of(item),now));
+    }
+
     private ZigbeeCoordinatorEntity coordinator(String username) {
         return coordinatorRepository.save(ZigbeeCoordinatorEntity.create(UUID.randomUUID(), 901, "Test", username,
                 "gh/z2m/" + username, LocalDateTime.now()));

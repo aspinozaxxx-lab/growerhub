@@ -13,6 +13,7 @@ public class FarmExecutionEntity {
     public long revision;
     public String linkHash;
     public Instant lastContact;
+    public String homeOrigin;
     public UUID acceptedChange;
     public String nodeToken;
     public boolean reportDue;

@@ -25,6 +25,11 @@ final class ZigbeeApiMapper {
     }
 
     static ZigbeeDtos.CoordinatorSummaryResponse toCoordinatorSummary(ZigbeeCoordinatorSummary data) {
+        return toCoordinatorSummary(data, null);
+    }
+
+    static ZigbeeDtos.CoordinatorSummaryResponse toCoordinatorSummary(ZigbeeCoordinatorSummary data,
+            ru.growerhub.backend.zigbee.contract.ZigbeePairing home) {
         return new ZigbeeDtos.CoordinatorSummaryResponse(
                 data.id(),
                 data.name(),
@@ -40,7 +45,7 @@ final class ZigbeeApiMapper {
                 data.transport(),
                 data.hubId(),
                 data.connectionStatus(),
-                data.connectionError()
+                data.connectionError(), home
         );
     }
 

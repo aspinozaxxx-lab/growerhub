@@ -1,14 +1,21 @@
 import { useEffect, useState } from 'react';
 import { farmExecutionRequest } from '../../api/selfService';
-import { translateApp as t } from '../../locales/i18n';
+import { translateApp as t, getIntlLocale } from '../../locales/i18n';
 import Button from '../../components/ui/Button';
 import FarmSoftwarePanel from './FarmSoftwarePanel';
 import FarmTransferPanel from './FarmTransferPanel';
-import { Cloud, House, Server } from 'lucide-react';
+import { getUiTimeZone } from '../../utils/formatters';
+import { Cloud, ExternalLink, House, Server } from 'lucide-react';
 import './FarmExecutionPanel.css';
 
 const modes = { cloud: 'Облако', reliability: 'Повышение надёжности', autonomous: 'Автономная работа',
   observation: 'Наблюдение', handover: 'Передача управления' };
+
+const connections = {
+  online: 'Связь с облаком установлена', offline: 'Связь с облаком потеряна',
+  waiting: 'Ожидаем первый контакт', paused: 'Обмен с облаком приостановлен',
+  unknown: 'Не удалось проверить связь',
+};
 
 function downloadPairing(value, farmId) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(value)], { type: 'application/json' }));
@@ -21,6 +28,7 @@ function downloadPairing(value, farmId) {
 
 export default function FarmExecutionPanel({ farmId }) {
   const [state, setState] = useState(null);
+  const [statusError, setStatusError] = useState(false);
   const [selected, setSelected] = useState('reliability');
   const [when, setWhen] = useState('');
   const [busy, setBusy] = useState(false);
@@ -33,11 +41,21 @@ export default function FarmExecutionPanel({ farmId }) {
   useEffect(() => { if (state?.mode === 'autonomous' || state?.mode === 'reliability') setSelected(state.mode); },[state?.mode]);
   useEffect(() => {
     let current = true;
-    const refresh = () => farmExecutionRequest(farmId).then(s => { if (current) setState(s); })
-      .catch(e => { if (current) setError(e.message); });
+    let timer;
+    const refresh = async () => {
+      let repeat = true;
+      try {
+        const next = await farmExecutionRequest(farmId);
+        repeat = opened || next.linked;
+        if (current) { setState(next); setStatusError(false); }
+      } catch {
+        if (current) setStatusError(true);
+      } finally {
+        if (current && repeat) timer = window.setTimeout(refresh, 15000);
+      }
+    };
     refresh();
-    const timer = opened ? window.setInterval(refresh, 10000) : null;
-    return () => { current = false; if (timer) window.clearInterval(timer); };
+    return () => { current = false; window.clearTimeout(timer); };
   }, [farmId, opened]);
   useEffect(() => {
     if (!opened || !state?.linked) return undefined;
@@ -52,8 +70,21 @@ export default function FarmExecutionPanel({ farmId }) {
     catch (e) { setError(e.message || t('Не удалось сохранить изменения')); }
     finally { setBusy(false); }
   };
-  return <details className="farm-execution" onToggle={e => {if(e.target===e.currentTarget)setOpened(e.currentTarget.open);}}>
-    <summary><Server size={20} aria-hidden="true"/><strong>{t('Где работает ферма')}</strong>{state && <span>{t(state.mode === 'autonomous' ? 'Ферма переведена в автономный режим' : modes[state.mode])}</span>}</summary>
+  const connection = statusError ? 'unknown' : state?.connection;
+  const date = state?.lastContact && new Intl.DateTimeFormat(getIntlLocale(), {
+    year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+    second: '2-digit', timeZone: getUiTimeZone(),
+  }).format(new Date(state.lastContact));
+  return <section className="farm-execution">
+    <header><Server size={20} aria-hidden="true"/><strong>{t('Где работает ферма')}</strong>{state && <span>{t(state.mode === 'autonomous' ? 'Ферма переведена в автономный режим' : modes[state.mode])}</span>}</header>
+    {(state?.linked || statusError) && <div className="farm-execution__connection">
+      <strong className={connection === 'online' ? 'status-ok' : undefined}>{t(connections[connection] || connections.unknown)}</strong>
+      {date && <span>{t('Последний контакт')} · <time dateTime={state.lastContact}>{date}</time></span>}
+      {!state?.local && state?.homeUrl && <a href={state.homeUrl} target="_blank" rel="noopener noreferrer">
+        {t('Открыть домашний GrowerHub')} <ExternalLink size={15} aria-hidden="true"/></a>}
+    </div>}
+    <details onToggle={e => {if(e.target===e.currentTarget)setOpened(e.currentTarget.open);}}>
+    <summary>{t('Режим и настройки')}</summary>
     <div className="farm-execution__body">
     {error && <p role="alert">{error}</p>}
     {state && <>
@@ -61,7 +92,6 @@ export default function FarmExecutionPanel({ farmId }) {
       {state.local && state.linked && state.authority==='unassigned' && <FarmTransferPanel farmId={farmId}/>}
       {!state.local && state.mode==='autonomous' && <p>{t('Автономная ферма не принимает команды с сайта. Чтобы возобновить обмен, откройте домашний кабинет. Если сервер потерян, выберите возврат в облако и подтвердите подключение оборудования.')}</p>}
       {state.localOnlyBoards?.length > 0 && <p>{t('Эти Grovika работают только с домашним сервером. Для резервной связи добавьте плату в тот же аккаунт на сайте. После возврата в режим повышения надёжности сервер сверит привязку автоматически.')} {state.localOnlyBoards.join(', ')}</p>}
-      {state.lastContact && <p>{t('Последняя подтверждённая связь')} · {new Date(state.lastContact).toLocaleString()}</p>}
       {!state.local && state.authority==='fenced' && <div><p>{t('Домашний сервер переносит сценарии и подключает устройства.')}</p>
         <Button type="button" disabled={busy} onClick={()=>act(()=>farmExecutionRequest(farmId,'/abort','POST'))}>{t('Отменить передачу управления')}</Button></div>}
       {!state.local && state.authority==='cloud' && <>
@@ -121,5 +151,5 @@ export default function FarmExecutionPanel({ farmId }) {
         })}>{t(side==='local'?'Оставить локальное значение':'Оставить облачное значение')} · {JSON.stringify(options[side])}</Button>)}</div>)}
       {opened && state.local && <FarmSoftwarePanel farmId={farmId}/>}
     </>}</div>
-  </details>;
+  </details></section>;
 }

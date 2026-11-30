@@ -60,6 +60,10 @@ export const fetchCoordinatorOverview = (coordinatorId, { signal } = {}) => requ
   { signal },
 );
 
+export const fetchCoordinatorPairing = (coordinatorId, { signal } = {}) => requestJson(
+  `/api/zigbee/coordinators/${encodeURIComponent(coordinatorId)}/pairing`, { signal },
+);
+
 export const fetchZigbeeHistory = (coordinatorId, ieeeAddress, property, hours = 24) => requestJson(
   `/api/zigbee/coordinators/${encodeURIComponent(coordinatorId)}/devices/${encodeURIComponent(ieeeAddress)}/history`
     + `?property=${encodeURIComponent(property)}&hours=${encodeURIComponent(hours)}`,

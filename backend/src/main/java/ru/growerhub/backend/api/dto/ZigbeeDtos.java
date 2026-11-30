@@ -25,7 +25,8 @@ public class ZigbeeDtos {
             @JsonProperty("transport") String transport,
             @JsonProperty("hub_id") String hubId,
             @JsonProperty("connection_status") String connectionStatus,
-            @JsonProperty("connection_error") String connectionError
+            @JsonProperty("connection_error") String connectionError,
+            @JsonProperty("home_pairing") ru.growerhub.backend.zigbee.contract.ZigbeePairing homePairing
     ) {
     }
 

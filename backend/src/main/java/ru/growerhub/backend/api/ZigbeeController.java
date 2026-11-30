@@ -48,8 +48,8 @@ public class ZigbeeController {
     public List<ZigbeeDtos.CoordinatorSummaryResponse> list(
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return zigbeeFacade.listCoordinators(user).stream()
-                .map(ZigbeeApiMapper::toCoordinatorSummary)
+        return automation.pairingCoordinators(user).stream()
+                .map(c -> ZigbeeApiMapper.toCoordinatorSummary(c.coordinator(), c.homePairing()))
                 .toList();
     }
 
@@ -105,13 +105,19 @@ public class ZigbeeController {
                 .toList();
     }
 
+    @GetMapping("/{coordinator_id}/pairing")
+    public ru.growerhub.backend.zigbee.contract.ZigbeePairing pairing(@AuthenticationPrincipal AuthenticatedUser user,
+            @PathVariable("coordinator_id") UUID coordinatorId) {
+        return automation.coordinatorPairing(user, coordinatorId);
+    }
+
     @PostMapping("/{coordinator_id}/permit-join")
     public ZigbeeDtos.CommandPublishResponse permitJoin(
             @AuthenticationPrincipal AuthenticatedUser user,
             @PathVariable("coordinator_id") UUID coordinatorId,
             @RequestBody(required = false) ZigbeeDtos.PermitJoinRequest request
     ) {
-        return ZigbeeApiMapper.toCommandPublish(zigbeeFacade.permitJoin(
+        return ZigbeeApiMapper.toCommandPublish(automation.requestCoordinatorJoin(
                 user,
                 coordinatorId,
                 request != null ? request.seconds() : null

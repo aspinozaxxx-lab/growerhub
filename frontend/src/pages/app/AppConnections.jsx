@@ -7,7 +7,7 @@ import PushokPilot from '../../components/PushokPilot';
 import { pushokError } from '../../utils/pushokConnection';
 import NetworkCoordinatorPilot from '../../components/NetworkCoordinatorPilot';
 import CoordinatorSetup, { CoordinatorConnectionMode } from '../../components/CoordinatorSetup';
-import CoordinatorPairing from '../../components/CoordinatorPairing';
+import CoordinatorPairing, { homePairingLabel } from '../../components/CoordinatorPairing';
 import {
   archiveCoordinator,
   createCoordinator,
@@ -117,23 +117,25 @@ function AppConnections() {
         <div className="connection-list">
           {coordinators.map((coordinator) => {
             const isZigbee = (coordinator.transport ?? 'ZIGBEE2MQTT') === 'ZIGBEE2MQTT';
-            const awaitingSignal = isZigbee && coordinator.status === 'PROVISIONING';
+            const home = coordinator.home_pairing;
+            const online = home ? home.state === 'online' : coordinator.status === 'ONLINE';
+            const awaitingSignal = !home && isZigbee && coordinator.status === 'PROVISIONING';
             return (
               <article key={coordinator.id}>
                 <div><h3>{coordinator.name}</h3>
                   {coordinator.connection_error ? <p role="alert">{pushokError(coordinator.connection_error)}</p> : null}</div>
-                <span className={coordinator.status === 'ONLINE' ? 'status-chip is-online' : 'status-chip'}>
-                  {translateApp(awaitingSignal ? 'Ждём связи' : STATUS_LABELS[coordinator.status] || 'Статус неизвестен')}
+                <span className={online ? 'status-chip is-online' : 'status-chip'}>
+                  {home ? homePairingLabel(home.state) : translateApp(awaitingSignal ? 'Ждём связи' : STATUS_LABELS[coordinator.status] || 'Статус неизвестен')}
                 </span>
                 <div className="connection-meta">
                   <span>{translateApp('device_count', { count: coordinator.device_count })}</span>
-                  {awaitingSignal
+                  {home ? null : awaitingSignal
                     ? <span>{translateApp('Статус обновится с первым свежим сообщением от Zigbee2MQTT. При подключении модуль может сначала передать сохранённые данные.')}</span>
                     : <span>{coordinator.last_seen_at ? translateApp("Связь: {{value1}}", { value1: formatDateTimeDDMMYYYY(coordinator.last_seen_at) }) : translateApp("Ещё не подключался")}</span>}
                 </div>
                 {isZigbee && (
                   <div className="inline-actions">
-                    <Button onClick={() => setPairingId(coordinator.id)} disabled={!awaitingSignal && coordinator.status !== 'ONLINE'}>
+                    <Button onClick={() => setPairingId(coordinator.id)} disabled={!home && !awaitingSignal && !online}>
                       {translateApp('Добавить Zigbee-устройство')}
                     </Button>
                   </div>

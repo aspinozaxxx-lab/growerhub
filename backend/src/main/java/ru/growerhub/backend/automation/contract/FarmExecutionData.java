@@ -9,7 +9,8 @@ public final class FarmExecutionData {
     private FarmExecutionData() {}
     public record Change(UUID id, String mode, Instant requestedAt, Instant applyAfter) {}
     public record Status(int farmId, boolean local, boolean observation, String authority, String mode,
-                         long revision, Instant lastContact, List<Change> pending, List<Change> applying, boolean linked, List<String> localOnlyBoards) {}
+                         long revision, Instant lastContact, List<Change> pending, List<Change> applying, boolean linked, List<String> localOnlyBoards,
+                         String connection, String homeUrl) {}
     public record Plan(UUID id, String mode, long expectedRevision, Instant applyAfter) {}
     public record Snapshot(java.nio.file.Path file, String checksum) {}
     public record Pairing(int farmId, UUID generation, String token) {}
@@ -22,10 +23,30 @@ public final class FarmExecutionData {
     public record Recovery(UUID change,boolean oldExecutorDisconnected) {}
     public record SettingsExchange(UUID generation, ObjectNode base, ObjectNode current) {}
     public record SettingsReceipt(UUID generation, ObjectNode changes, ObjectNode baseline, ObjectNode conflicts) {}
-    public record Observations(UUID generation, List<ru.growerhub.backend.common.contract.FarmReading> readings) {}
-    public record ObservationReceipt(UUID generation, ru.growerhub.backend.auth.contract.HomeAccount owner) {}
+    public record Observations(UUID generation, List<ru.growerhub.backend.common.contract.FarmReading> readings,
+                               Long revision, List<ru.growerhub.backend.zigbee.contract.ZigbeePairing> coordinators) {
+        public Observations(UUID generation, List<ru.growerhub.backend.common.contract.FarmReading> readings) {
+            this(generation, readings, null, List.of());
+        }
+    }
+    public record JoinWindow(UUID coordinator, int seconds, long validForMillis) {}
+    public record InventoryRequest(UUID coordinator, String hash) {}
+    public record InventoryPage(UUID generation, long revision, InventoryRequest inventory,
+                                List<java.util.Map<String,Object>> devices, boolean last) {}
+    public record ObservationReceipt(UUID generation, ru.growerhub.backend.auth.contract.HomeAccount owner,
+                                     Long revision, List<JoinWindow> windows, List<InventoryRequest> inventories) {
+        public ObservationReceipt(UUID generation, ru.growerhub.backend.auth.contract.HomeAccount owner) {
+            this(generation, owner, null, List.of(), List.of());
+        }
+    }
+    public record PairingCoordinator(ru.growerhub.backend.zigbee.contract.ZigbeeCoordinatorSummary coordinator,
+                                     ru.growerhub.backend.zigbee.contract.ZigbeePairing homePairing) {}
+
     public record Resolution(String path,boolean useLocal,ObjectNode expected) {}
-    public record Report(UUID generation, String mode, long revision, UUID appliedChange, List<String> commissionedBoards) {
+    public record Report(UUID generation, String mode, long revision, UUID appliedChange, List<String> commissionedBoards, String homeOrigin) {
+        public Report(UUID generation, String mode, long revision, UUID appliedChange, List<String> boards) {
+            this(generation, mode, revision, appliedChange, boards, null);
+        }
         public Report(UUID generation, String mode, long revision, UUID appliedChange) {
             this(generation, mode, revision, appliedChange, List.of());
         }

@@ -60,6 +60,7 @@ import ru.growerhub.backend.zigbee.contract.ZigbeeMqttMessageType;
 import ru.growerhub.backend.zigbee.contract.ZigbeeOverviewData;
 import ru.growerhub.backend.zigbee.contract.ZigbeeOwnedDeviceData;
 import ru.growerhub.backend.zigbee.contract.ZigbeePowerStatistics;
+import ru.growerhub.backend.zigbee.contract.ZigbeePairing;
 import ru.growerhub.backend.zigbee.contract.ZigbeeProductAnalytics;
 import ru.growerhub.backend.zigbee.jpa.ZigbeeBridgeSnapshotEntity;
 import ru.growerhub.backend.zigbee.jpa.ZigbeeBridgeSnapshotRepository;
@@ -1283,12 +1284,16 @@ public class ZigbeeFacade {
         return permitJoin(topicSettings.getZigbeeBase(), seconds);
     }
 
-    private ZigbeeCommandPublishResult permitJoin(String baseTopic, Integer seconds) {
+    public int pairingSeconds(Integer seconds) {
         int resolvedSeconds = seconds != null ? seconds : zigbeeSettings.getPermitJoinDefaultSeconds();
         if (resolvedSeconds < 0 || resolvedSeconds > 254) {
             throw new DomainException("bad_request", "Параметр seconds должен быть в диапазоне 0..254");
         }
-        commandGateway.publishPermitJoin(baseTopic, resolvedSeconds);
+        return resolvedSeconds;
+    }
+
+    private ZigbeeCommandPublishResult permitJoin(String baseTopic, Integer seconds) {
+        commandGateway.publishPermitJoin(baseTopic, pairingSeconds(seconds));
         return new ZigbeeCommandPublishResult(
                 "permit join command published",
                 bridgeTopic(baseTopic, "request/permit_join")
@@ -1396,44 +1401,89 @@ public class ZigbeeFacade {
         ZigbeeBridgeSnapshotEntity bridge = ensureBridge(context, message.receivedAt());
         bridge.setDevicesJson(message.rawPayload());
 
-        Object payload = message.payload();
-        if (payload instanceof List<?> list) {
-            for (Object item : list) {
-                if (!(item instanceof Map<?, ?>)) {
-                    continue;
-                }
-                String friendlyName = asString(valueFromMap(item, "friendly_name"));
-                if (!validDeviceName(friendlyName)) {
-                    continue;
-                }
-                String ieeeAddress = asString(valueFromMap(item, "ieee_address"));
-                ZigbeeDeviceSnapshotEntity device = upsertDevice(
-                        context.coordinatorId(),
-                        ieeeAddress,
-                        friendlyName,
-                        message.receivedAt()
-                );
-                String type = asString(valueFromMap(item, "type"));
-                device.setDeviceType(type);
-                device.setSupported(asBoolean(valueFromMap(item, "supported")));
-                device.setDisabled(asBoolean(valueFromMap(item, "disabled")));
-                device.setCoordinator("Coordinator".equalsIgnoreCase(type));
-                device.setBridgeDeviceJson(toJson(item));
-                device.setUpdatedAt(message.receivedAt());
-                deviceRepository.save(device);
-
-                if (!device.isCoordinator()) {
-                    markFirstDeviceSeen(context, message.receivedAt());
-                }
-
-                if (device.isCoordinator()) {
-                    bridge.setCoordinatorIeeeAddress(device.getIeeeAddress());
-                    bridge.setCoordinatorJson(toJson(item));
-                }
-            }
+        if (message.payload() instanceof List<?> list) {
+            for (Object item : list) storeBridgeDevice(context, bridge, item, message.receivedAt());
         }
         bridge.setUpdatedAt(message.receivedAt());
         bridgeRepository.save(bridge);
+    }
+
+    private void storeBridgeDevice(CoordinatorContext context, ZigbeeBridgeSnapshotEntity bridge, Object item, LocalDateTime observed) {
+        if (!(item instanceof Map<?, ?>)) return;
+        String friendlyName = asString(valueFromMap(item, "friendly_name"));
+        if (!validDeviceName(friendlyName)) return;
+        String ieee = asString(valueFromMap(item, "ieee_address"));
+        var device = upsertDevice(context.coordinatorId(), ieee, friendlyName, observed);
+        String type = asString(valueFromMap(item, "type"));
+        device.setDeviceType(type);
+        device.setSupported(asBoolean(valueFromMap(item, "supported")));
+        device.setDisabled(asBoolean(valueFromMap(item, "disabled")));
+        device.setCoordinator("Coordinator".equalsIgnoreCase(type));
+        device.setBridgeDeviceJson(toJson(item));
+        device.setUpdatedAt(observed);
+        deviceRepository.save(device);
+        if (!device.isCoordinator()) markFirstDeviceSeen(context, observed);
+        else if (bridge != null) {
+            bridge.setCoordinatorIeeeAddress(device.getIeeeAddress());
+            bridge.setCoordinatorJson(toJson(item));
+        }
+    }
+
+    private String inventoryHash(String raw) {
+        if (raw == null) return null;
+        try {
+            var hash = java.security.MessageDigest.getInstance("SHA-256");
+            return java.util.HexFormat.of().formatHex(hash.digest(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
+    }
+
+    @Transactional(readOnly = true)
+    public Map<UUID,String> farmCoordinatorRoutes(Integer owner, Set<String> routes) {
+        return coordinatorRepository.findAllByUserIdAndArchivedAtIsNullOrderByCreatedAtAsc(owner).stream()
+                .filter(c -> !c.isPushok() && !c.isSimulated() && routes.contains(c.getBaseTopic()))
+                .collect(java.util.stream.Collectors.toMap(ZigbeeCoordinatorEntity::getPublicId, ZigbeeCoordinatorEntity::getBaseTopic));
+    }
+
+    @Transactional(readOnly = true)
+    public ZigbeePairing farmPairing(String route, Integer owner) {
+        var c = coordinatorRepository.findByBaseTopicAndArchivedAtIsNull(route).orElse(null);
+        if (c == null || !owner.equals(c.getUserId()) || c.isPushok() || c.isSimulated()) return null;
+        var bridge = bridgeRepository.findById(c.getId()).orElse(null);
+        boolean online = c.getStatus() == ZigbeeCoordinatorStatus.ONLINE && bridge != null && "online".equalsIgnoreCase(bridge.getState());
+        return new ZigbeePairing(c.getPublicId(), online ? "online" : "offline",
+                bridge == null ? null : bridge.getPermitJoin(), bridge == null ? null : bridge.getPermitJoinEnd(),
+                bridge == null ? null : inventoryHash(bridge.getDevicesJson()));
+    }
+
+    private static final Set<String> INVENTORY_FIELDS = Set.of("ieee_address", "friendly_name", "type", "supported",
+            "disabled", "definition", "manufacturer", "model_id", "power_source", "interview_completed");
+
+    private Map<String,Object> inventoryDevice(Object item) {
+        var data = new java.util.LinkedHashMap<String,Object>();
+        if (item instanceof Map<?,?> map) {
+            for (String key : INVENTORY_FIELDS) if (map.get(key) != null) data.put(key, map.get(key));
+        }
+        return data;
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String,Object>> farmInventory(AuthenticatedUser owner, UUID id, String expectedHash) {
+        var c = findOwnedCoordinator(owner, id);
+        var raw = bridgeRepository.findById(c.getId()).map(ZigbeeBridgeSnapshotEntity::getDevicesJson).orElse(null);
+        if (raw == null || !expectedHash.equals(inventoryHash(raw)) || !(readJson(raw) instanceof List<?> list))
+            throw new DomainException("conflict","Список устройств координатора изменился");
+        return list.stream().map(this::inventoryDevice).toList();
+    }
+
+    @Transactional
+    public void importFarmDevices(AuthenticatedUser owner, UUID id, List<Map<String,Object>> devices, LocalDateTime received) {
+        var c = findOwnedCoordinator(owner, id);
+        var context = new CoordinatorContext(c.getId(), c.getBaseTopic(), null);
+        for (var item : devices) {
+            var data = inventoryDevice(item);
+            if (asString(data.get("ieee_address")) != null && asString(data.get("ieee_address")).matches("(?i)0x[0-9a-f]{16}"))
+                storeBridgeDevice(context, null, data, received);
+        }
     }
 
     @Transactional(readOnly = true)
