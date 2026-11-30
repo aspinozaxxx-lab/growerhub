@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   changePassword,
   fetchAuthMethods,
+  homeLoginRequest,
   linkSsoMethod,
   setLocalLogin,
   unlinkAuthMethod,
@@ -19,9 +20,18 @@ import './AppProfile.css';
 import { translateApp } from '../../locales/i18n';
 import { getSupportedTimeZones } from '../../utils/formatters';
 
+import { isLocalInstallation } from '../../utils/localInstallation';
+
 function AppProfile() {
   const { user, token, status, logout, setCurrentUser } = useAuth();
   const navigate = useNavigate();
+  const [home, setHome] = useState(null);
+  useEffect(() => {
+    if (!isLocalInstallation()) return undefined;
+    let active = true;
+    homeLoginRequest('/api/auth/home/available').then(data => { if (active) setHome(data); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   const [authMethods, setAuthMethods] = useState(null);
   const [loadingMethods, setLoadingMethods] = useState(false);
@@ -296,7 +306,10 @@ function AppProfile() {
             {passwordSuccess ? <Text className="profile-auth-success">{passwordSuccess}</Text> : null}
           </div>
 
-          {loadingMethods ? (
+          {home?.linked ? <>
+            <p>{translateApp("Пароль аккаунта и привязанные способы входа меняются в профиле на сайте GrowerHub. Домашний сервер получит изменения при следующей синхронизации.")}</p>
+            {home.available && <a href="https://growerhub.ru/app/settings/profile/">{translateApp("Открыть профиль на сайте")}</a>}
+          </> : loadingMethods ? (
             <div className="profile-auth-status">{translateApp("Загрузка способов входа...")}</div>
           ) : authMethods ? (
             <>

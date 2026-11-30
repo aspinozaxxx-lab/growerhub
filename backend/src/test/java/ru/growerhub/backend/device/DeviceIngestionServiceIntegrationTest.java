@@ -61,6 +61,30 @@ class DeviceIngestionServiceIntegrationTest extends IntegrationTestBase {
         Assertions.assertTrue(sensors.stream().anyMatch(sensor -> sensor.getType() == SensorType.AIR_HUMIDITY));
     }
 
+    @Autowired private DeviceFacade deviceFacade;
+    @Autowired private ru.growerhub.backend.user.UserFacade users;
+    @Autowired private com.fasterxml.jackson.databind.ObjectMapper json;
+
+    @Test
+    void homeReadingIsOwnedAndRetainsItsOriginalTimestampOnRetry() {
+        String key = "grovika-home-sample";
+        var owner = users.createUser("measured-" + java.util.UUID.randomUUID() + "@example.invalid", "owner", "user", "test-password");
+        var at = LocalDateTime.of(2026, 4, 1, 12, 0);
+        deviceIngestionService.ensureDeviceExists(key,at.minusMinutes(2));
+        jdbcTemplate.update("UPDATE devices SET user_id=? WHERE device_id=?",owner.id(),key);
+        var sample = new ru.growerhub.backend.common.contract.FarmReading("gh/dev/" + key,null,at,
+                json.createObjectNode().put("air_temperature",23.5).put("broker_route","local"),null);
+        deviceFacade.receiveFarmReading(key,owner.id()+1,sample);
+        Assertions.assertEquals(0,sensorReadingRepository.count());
+        deviceFacade.receiveFarmReading(key,owner.id(),sample);
+        deviceFacade.receiveFarmReading(key,owner.id(),sample);
+        deviceFacade.receiveFarmReading(key,owner.id(),new ru.growerhub.backend.common.contract.FarmReading(
+                sample.route(),null,at.minusSeconds(1),json.createObjectNode().put("air_temperature",13),null));
+        Assertions.assertEquals(1,sensorReadingRepository.count());
+        Assertions.assertEquals(at,deviceFacade.farmReading(key,owner.id()).observedAt());
+        Assertions.assertEquals(23.5,deviceFacade.getShadowState(key).airTemperature());
+    }
+
     @Test
     void handleStateSkipsSensorReadingsWhenEmpty() {
         LocalDateTime now = LocalDateTime.of(2024, 1, 1, 12, 0);

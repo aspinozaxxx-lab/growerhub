@@ -119,6 +119,20 @@ export async function changePassword(currentPassword, newPassword, token) {
   return data;
 }
 
+export async function homeLoginRequest(path, { account = false, body } = {}) {
+  const options = body === undefined ? {} : {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  };
+  const response = account
+    ? await apiFetch(path, { ...options, authScope: 'account' })
+    : await fetch(path, { ...options, credentials: 'same-origin', cache: 'no-store' });
+  const data = response.status === 204 ? {} : await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(normalizeApiErrorMessage(data.detail, {
+    status: response.status, fallback: translateApp("Не удалось подтвердить вход. Откройте страницу входа на домашнем сервере ещё раз."),
+  }));
+  return data;
+}
+
 export const requestAccountLogout = () => fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
 export const requestAccountRefresh = () => fetch('/api/auth/refresh', { method: 'POST', credentials: 'same-origin' });
 export const requestCurrentUser = () => apiFetch('/api/auth/me', { authScope: 'account' });

@@ -8,6 +8,7 @@ import { getCurrentLocale, translateApp } from '../../locales/i18n';
 import { getPublicPath } from '../../domain/localizedRoutes';
 import { DEMO_PUBLIC_ENABLED } from '../../domain/siteConfig';
 import { trackProductGoal, trackProductGoalOnce } from '../../utils/analytics';
+import { homeLoginRequest } from '../../api/auth';
 import { buildSsoLoginUrl } from '../../features/auth/sso';
 import useSeoMeta from '../../utils/useSeoMeta';
 import { isLocalInstallation } from '../../utils/localInstallation';
@@ -27,9 +28,32 @@ function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const local = isLocalInstallation();
+  const [home, setHome] = useState({available: false, linked: false});
+  const [homeError, setHomeError] = useState('');
+  const [opening, setOpening] = useState(false);
+  useEffect(() => {
+    if (!local) return undefined;
+    let active = true;
+    homeLoginRequest('/api/auth/home/available').then(options => { if (active) setHome(options); }).catch(() => {});
+    return () => { active = false; };
+  }, [local]);
+  const openHomeLogin = async () => {
+    setOpening(true);
+    setHomeError('');
+    try {
+      const {url} = await homeLoginRequest('/api/auth/home/start', {body: {}});
+      window.sessionStorage.setItem('growerhub.home-login-return', destination || '/app/');
+      window.location.assign(url);
+    } catch (err) {
+      setHomeError(err.message);
+      setOpening(false);
+    }
+  };
   const title = translateApp(local ? 'Вход на домашний сервер' : 'Начать работу с GrowerHub');
   const description = local
-    ? translateApp('Введите логин и пароль владельца локального GrowerHub.')
+    ? (home.linked
+      ? translateApp('Используйте почту и пароль своего аккаунта GrowerHub. Вход по паролю доступен и без интернета.')
+      : translateApp('Введите логин и пароль владельца локального GrowerHub.'))
     : translateApp('GrowerHub доступен бесплатно и без карты. Войдите, чтобы вести дневник растений, подключить устройства или сохранить демоферму.');
 
   useSeoMeta({
@@ -117,7 +141,15 @@ function LoginPage() {
       <div className="login-card">
         <h1>{title}</h1>
         <p className="login-intro">{description}</p>
-        {local ? passwordForm : <>
+        {local ? <>
+          {home.available && <div className="login-sso">
+            <button type="button" className="login-sso__btn login-sso__btn--primary" onClick={openHomeLogin} disabled={opening}>
+              {translateApp("Войти через GrowerHub")}
+            </button>
+          </div>}
+          {homeError && <p role="alert" className="login-error">{homeError}</p>}
+          {passwordForm}
+        </> : <>
           {DEMO_PUBLIC_ENABLED ? <a className="demo-link" href="/app/demo/">{translateApp("Сначала попробовать демо без регистрации")}</a> : null}
           <div className="login-sso">
             <button type="button" className="login-sso__btn login-sso__btn--primary" onClick={() => handleSSO('yandex')}>{translateApp("Продолжить с Яндексом")}</button>

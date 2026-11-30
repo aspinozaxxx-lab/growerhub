@@ -15,6 +15,12 @@ deployment:
     gateway: ${LOCAL_EXCHANGE_URL:http://exchange}
     # Interval mezhdu obrabotkoj lokalnyh reshenij.
     exchange-period: PT10S
+    reading-batch-size: 48
+    reading-clock-tolerance: PT2M
+    login-ttl: PT5M
+    login-link-freshness: PT90S
+    login-request-limit: 32
+    cloud-origin: https://growerhub.ru
     # Predel odnogo zaprosa k oblaku.
     exchange-timeout: PT4S
     # Otdelnyj lokalnyj backend s sobstvennoj bazoj i uchetnymi dannymi.

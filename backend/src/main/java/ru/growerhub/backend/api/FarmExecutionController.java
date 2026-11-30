@@ -70,7 +70,7 @@ public class FarmExecutionController {
     public ResponseEntity<Pairing> pair(@PathVariable int farm, @AuthenticationPrincipal AuthenticatedUser user) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(automation.pairFarmNode(farm,user));
     }
-    @PostMapping("/api/farm-node/{farm}/report")
+    @PostMapping(value="/api/farm-node/{farm}/report", params="!home-login")
     public Receipt report(@PathVariable int farm, @RequestHeader(value="X-Farm-Link",required=false) String link, @RequestBody Report report) {
         return automation.receiveFarmReport(farm,link,report);
     }

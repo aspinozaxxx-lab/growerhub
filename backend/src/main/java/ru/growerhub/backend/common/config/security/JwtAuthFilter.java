@@ -28,6 +28,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             "/api/shop/catalog",
             "/api/shop/requests",
             "/api/notifications/telegram/webhook",
+            "/api/auth/home/available", "/api/auth/home/start", "/api/auth/home/finish",
             "/api/auth/login",
             "/api/auth/refresh",
             "/api/auth/logout",
