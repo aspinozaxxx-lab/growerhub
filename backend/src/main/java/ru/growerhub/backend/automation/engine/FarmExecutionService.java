@@ -71,6 +71,7 @@ public class FarmExecutionService {
         if (f.lastContact == null) return "waiting";
         return recentContact(f) ? "online" : "offline";
     }
+    public boolean hasHomeExecutor(Integer owner) { return !local.enabled() && farms.hasDelegatedFarm(owner); }
     public FarmExecutionEntity homeRoute(String topic) {
         if (local.enabled()) return null;
         return targets.findById(topic).flatMap(t -> farms.findById(t.farmId))

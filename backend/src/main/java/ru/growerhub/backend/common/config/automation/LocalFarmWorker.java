@@ -116,7 +116,30 @@ public class LocalFarmWorker {
         } catch (java.io.IOException | RuntimeException ex) {
             log.debug("Farm readings exchange postponed farm={} reason={}",node.farmId(),ex.getClass().getSimpleName());
         }
-        var settings=farms.localFarmSettings(node);
+        boolean extendedSettings=false;
+        try {
+            var poll=farms.devicePoll(node);
+            long start=System.nanoTime();
+            var batchCommands=post(node,"report?device-commands",poll,DeviceBatch.class,32768);
+            if (node.generation().equals(batchCommands.generation()) && node.revision()==batchCommands.revision() && batchCommands.commands()!=null) {
+                extendedSettings=true;
+                for (var delivery:batchCommands.commands()) {
+                    if (delivery.validForMillis()<=0 || delivery.validForMillis()>60000) continue;
+                    DeviceAnswer answer;
+                    try {
+                        answer=farms.applyHomeCommand(node,delivery.command(),start+Duration.ofMillis(delivery.validForMillis()).toNanos());
+                    } catch (ru.growerhub.backend.common.contract.DomainException ex) {
+                        answer=new DeviceAnswer(delivery.command().id(),null,ex.getMessage());
+                    } catch (RuntimeException ex) {
+                        answer=new DeviceAnswer(delivery.command().id(),null,"Домашний сервер не смог выполнить команду");
+                    }
+                    post(node,"report?device-result",new DeviceAck(node.generation(),node.revision(),answer),Boolean.class,32);
+                }
+            }
+        } catch (java.io.IOException | RuntimeException ex) {
+            log.debug("Obmen ruchnymi komandami otlozhen farm={} reason={}",node.farmId(),ex.getClass().getSimpleName());
+        }
+        var settings=farms.localFarmSettings(node,extendedSettings);
         var confirmed=post(node,"settings",settings,SettingsReceipt.class,1048576);
         farms.receiveFarmSettings(node,settings,confirmed);
     }

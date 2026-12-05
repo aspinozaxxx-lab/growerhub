@@ -4,7 +4,7 @@ slug: "local-growerhub-when-the-internet-goes-offline"
 title: "GrowerHub at home. Two ways to keep a farm running offline"
 summary: "See what happens when the internet goes down, where your routines run, and how to update the application on your home server."
 created_at: "2026-11-30"
-updated_at: "2026-11-30"
+updated_at: "2026-12-05"
 cluster: "mini-ferma-i-neskolko-boksov"
 product_cta: false
 tags: ["offline operation", "home server", "Zigbee2MQTT", "Grovika"]
@@ -40,7 +40,7 @@ Save the home server's address on your phone and try signing in over home Wi-Fi 
 
 In reliability mode, a confirmed greenhouse name or routine setting is synchronized to the other side. If you change a fan threshold locally and rename the greenhouse on the website, both edits can be retained. If the same threshold was changed independently on both sides, the dashboard shows the two values and asks which to keep. The local value continues to govern the equipment until you choose. A one-off pump command is never replayed as a pending setting when internet access returns.
 
-During an outage, use the home dashboard for current readings and the activity log. This release synchronizes names and settings for linked greenhouses, routine parameters and custom rules. After handover, add new greenhouses or equipment assignments on the home server. Those changes to the farm layout do not automatically appear on the website.
+During an outage, use the home dashboard for current readings and the activity log. In reliability mode, the website and the updated home server exchange greenhouse settings, equipment assignments, plant placement, watering rates, routine parameters and custom rules.
 
 ## Update the application from the dashboard
 

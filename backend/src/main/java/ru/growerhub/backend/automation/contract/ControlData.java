@@ -18,7 +18,13 @@ public final class ControlData {
             Integer priority, Object desiredValue, LocalDateTime requestedAt, LocalDateTime confirmedAt,
             LocalDateTime expiresAt, long remainingSeconds, String status, Object actualValue,
             LocalDateTime actualAt, boolean actualConfirmed, String error, List<Demand> demands,
-            Policy policy, String warning, List<Source> sources, String selectionReason) {}
+            Policy policy, String warning, List<Source> sources, String selectionReason) {
+        public Status forBinding(Integer id, Policy localPolicy) {
+            return new Status(id,sourceType,sourceId,sourceName,reason,priority,desiredValue,requestedAt,
+                    confirmedAt,expiresAt,remainingSeconds,status,actualValue,actualAt,actualConfirmed,error,
+                    demands,localPolicy,warning,sources,selectionReason);
+        }
+    }
     public record Step(UUID channelId, int revision, UUID commandId, AuthenticatedUser user,
             UUID coordinatorId, String ieeeAddress, String property, Object value) {}
 }

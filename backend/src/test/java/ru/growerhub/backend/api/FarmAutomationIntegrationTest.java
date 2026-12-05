@@ -33,6 +33,8 @@ import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import ru.growerhub.backend.IntegrationTestBase;
 import ru.growerhub.backend.automation.AutomationFacade;
+import ru.growerhub.backend.automation.contract.AutomationData.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import ru.growerhub.backend.common.contract.AuthenticatedUser;
 import ru.growerhub.backend.device.jpa.DeviceEntity;
 import ru.growerhub.backend.device.jpa.DeviceRepository;
@@ -103,6 +105,68 @@ class FarmAutomationIntegrationTest extends IntegrationTestBase {
                     .findFirst().orElse(null);
         });
         clearDatabase();
+    }
+
+    @Autowired private ru.growerhub.backend.automation.engine.FarmConfigurationService farmSettings;
+    @Autowired private org.springframework.transaction.support.TransactionTemplate transactions;
+    @Autowired private ru.growerhub.backend.plant.PlantFacade plantApi;
+
+    @Test
+    void linkedFarmAppliesLayoutSettingsAndAssignmentsAcrossDifferentDatabaseIds() {
+        var account=createUser("layout-replica@example.com","user");
+        String login=buildToken(account.getId());
+        var owner=new AuthenticatedUser(account.getId(),"user");
+        int farm=createFarm(login,"Initial farm");
+        var sensor=createSensor(account,21.0);
+        var board=deviceRepository.findById(sensor.getDeviceId()).orElseThrow().getDeviceId();
+        var pairing=given().auth().oauth2(login).post("/api/automation/farms/"+farm+"/execution/pair").then().statusCode(200).extract().jsonPath();
+        jdbcTemplate.update("UPDATE farm_execution SET authority='local',mode='reliability',revision=4 WHERE farm_id=?",farm);
+        jdbcTemplate.update("INSERT INTO farm_execution_targets(topic_base,farm_id,local_only) VALUES (?,?,false)","gh/dev/"+board,farm);
+        var link=new ru.growerhub.backend.automation.jpa.FarmExecutionEntity();
+        link.farmId=farm; link.generation=UUID.fromString(pairing.getString("generation"));
+        var original=transactions.execute(tx->farmSettings.outgoing(link,owner,true));
+        var zone=UUID.randomUUID();
+        var remoteId=new AtomicInteger();
+        var ruleId=UUID.randomUUID();
+        var json=new com.fasterxml.jackson.databind.ObjectMapper();
+        var other=transactions.execute(tx->{
+            automationFacade.updateUserFarm(owner,farm,new SaveRoomRequest("Cloud farm",true));
+            int box=automationFacade.createLinkedGreenhouse(owner,farm,zone,"Propagation",true);
+            remoteId.set(box);
+            var slot=new ResourceBindingRequest("AIR_TEMPERATURE_SENSOR","NATIVE_SENSOR",sensor.getId(),null,null,null,null,null,null,null);
+            var overview=automationFacade.replaceGreenhouseSlots(owner,box,new SaveZoneSlotsRequest(List.of(slot),false));
+            int binding=overview.farms().getFirst().greenhouses().getFirst().slots().getFirst().id();
+            var scenario=new ScenarioConfigRequest("LIGHT_SCHEDULE",false,Map.of("start_time","19:15","end_time","06:45"));
+            automationFacade.replaceGreenhouseScenarios(owner,box,new SaveScenariosRequest(List.of(scenario)));
+            var trigger=json.valueToTree(Map.of("type","change","resourceId",binding,"maxAgeSeconds",120));
+            var notice=json.valueToTree(Map.of("type","notify","text","Temperature changed"));
+            var definition=new ru.growerhub.backend.automation.contract.RuleData.Definition(1,"Temperature","BOX",box,trigger,null,List.of(notice),60);
+            automationFacade.addLinkedRule(ruleId,new ru.growerhub.backend.automation.contract.RuleData.Save(null,false,definition),owner);
+            var plant=plantApi.createPlant(new ru.growerhub.backend.plant.PlantFacade.PlantCreateCommand("Mint",null,null,null,null,null,null,true),owner);
+            automationFacade.replaceGreenhousePlants(owner,box,new SavePlantsRequest(List.of(new BoxPlantRequest(plant.id(),18)),null));
+            var snap=farmSettings.outgoing(link,owner,true);
+            tx.setRollbackOnly();
+            return snap;
+        });
+        var request=new ru.growerhub.backend.automation.contract.FarmExecutionData.SettingsExchange(link.generation,original.current(),other.current());
+        var receipt=automationFacade.exchangeFarmSettings(farm,pairing.getString("token"),request);
+        assertThat(receipt.conflicts().isEmpty()).isTrue();
+        var view=automationFacade.getFarmsOverview(owner).farms().stream().filter(f->f.id()==farm).findFirst().orElseThrow();
+        assertThat(view.name()).isEqualTo("Cloud farm");
+        var replica=view.greenhouses().getFirst();
+        assertThat(replica.id()).isNotEqualTo(remoteId.get());
+        assertThat(replica.slots()).extracting(ResourceBinding::nativeSensorId).containsExactly(sensor.getId());
+        assertThat(replica.plants().getFirst().rateMlPerHour()).isEqualTo(18);
+        assertThat(replica.scenarios().stream().filter(s->s.scenarioType().equals("LIGHT_SCHEDULE")).findFirst().orElseThrow().config())
+                .containsEntry("start_time","19:15").containsEntry("end_time","06:45");
+        var rule=automationFacade.getRule(ruleId,owner);
+        assertThat(rule.definition().scopeId()).isEqualTo(replica.id());
+        assertThat(rule.definition().trigger().path("resourceId").asInt()).isEqualTo(replica.slots().getFirst().id());
+        var actual=transactions.execute(tx->farmSettings.outgoing(link,owner,true));
+        assertThat(actual.current()).isEqualTo(other.current());
+        var removed=new ru.growerhub.backend.automation.contract.FarmExecutionData.SettingsReceipt(link.generation,original.current(),original.current(),original.current().objectNode());
+        transactions.executeWithoutResult(tx->farmSettings.received(link,owner,actual,removed));
+        assertThat(automationFacade.getFarmsOverview(owner).farms().getFirst().greenhouses()).isEmpty();
     }
 
     @Test

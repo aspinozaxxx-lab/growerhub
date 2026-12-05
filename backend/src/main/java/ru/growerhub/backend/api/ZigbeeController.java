@@ -131,13 +131,9 @@ public class ZigbeeController {
             @PathVariable("ieee_address") String ieeeAddress,
             @RequestBody ZigbeeDtos.SetStateRequest request
     ) {
-        return ZigbeeApiMapper.toCommandPublish(automation.setManualZigbeeProperty(
-                user,
-                coordinatorId,
-                ieeeAddress,
-                "state", request != null ? request.state() : null, request != null ? request.ttlSeconds() : null,
-                request != null ? request.requestId() : null
-        ));
+        return ZigbeeApiMapper.toCommandPublish(ru.growerhub.backend.automation.contract.FarmExecutionData.await(automation.requestZigbeeProperty(
+                user, coordinatorId, ieeeAddress, "state", request != null ? request.state() : null,
+                request != null ? request.ttlSeconds() : null, request != null ? request.requestId() : null)));
     }
 
     @PostMapping("/{coordinator_id}/devices/{ieee_address}/set")
@@ -147,14 +143,9 @@ public class ZigbeeController {
             @PathVariable("ieee_address") String ieeeAddress,
             @RequestBody ZigbeeDtos.SetPropertyRequest request
     ) {
-        return ZigbeeApiMapper.toCommandPublish(automation.setManualZigbeeProperty(
-                user,
-                coordinatorId,
-                ieeeAddress,
-                request != null ? request.property() : null,
-                request != null ? request.value() : null, request != null ? request.ttlSeconds() : null,
-                request != null ? request.requestId() : null
-        ));
+        return ZigbeeApiMapper.toCommandPublish(ru.growerhub.backend.automation.contract.FarmExecutionData.await(automation.requestZigbeeProperty(
+                user, coordinatorId, ieeeAddress, request != null ? request.property() : null, request != null ? request.value() : null,
+                request != null ? request.ttlSeconds() : null, request != null ? request.requestId() : null)));
     }
 
     @PostMapping("/{coordinator_id}/devices/{ieee_address}/rename")

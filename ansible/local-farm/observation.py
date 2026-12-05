@@ -61,6 +61,9 @@ def capture(owner, farm, destination, kind):
     tables = TABLES if kind == "observation" else TABLES | RUNTIME
     pairs = ["'version',1", "'farm',:farm", f"'kind','{kind}'",
              "'timezone',(SELECT timezone FROM users WHERE id=:owner AND EXISTS (SELECT 1 FROM room))"]
+    for table,where in (("automation_boxes","room_id IN (SELECT id FROM room)"),
+                        ("plants","user_id=:owner AND id IN (SELECT plant_id FROM automation_box_plants WHERE box_id IN (SELECT id FROM boxes))")):
+        pairs.append(f"'{table}_links',(SELECT coalesce(jsonb_object_agg(id,to_jsonb(r)->>'farm_link_id'),'{{}}'::jsonb) FROM {table} r WHERE {where} AND to_jsonb(r)->>'farm_link_id' IS NOT NULL)")
     if kind == "handover":
         pairs.extend(["'generation',(SELECT generation FROM farm_execution WHERE farm_id=:farm AND authority='fenced')",
                       "'revision',(SELECT revision FROM farm_execution WHERE farm_id=:farm AND authority='fenced')",
@@ -146,6 +149,15 @@ def restore(source, pairing=None):
             raise ValueError("Неверная привязка фермы")
         hashed=hashlib.sha256(token.encode("ascii")).hexdigest()
         sql.append(f"INSERT INTO farm_execution(farm_id,generation,authority,mode,revision,link_hash,node_token,report_due) VALUES({farm},'{generation}','unassigned','observation',0,'{hashed}','{token}',false);")
+    for table in ("automation_boxes","plants"):
+        links = data.get(table + "_links", {})
+        allowed = {row["id"] for row in data[table]}
+        for key, value in links.items():
+            row_id = int(key)
+            if row_id not in allowed:
+                raise ValueError("Ключ объекта находится вне фермы")
+            link = uuid.UUID(value)
+            sql.append(f"UPDATE {table} SET farm_link_id='{link}' WHERE id={row_id};")
     sql.append("COMMIT;")
     settings=dict(line.split("=",1) for line in (cwd/".env").read_text().splitlines() if "=" in line)
     database=settings.get("LOCAL_DATABASE_NAME","growerhub")

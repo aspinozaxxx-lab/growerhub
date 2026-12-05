@@ -21,7 +21,8 @@ public final class FarmSettingsMerge {
         if (cloud.equals(local)) return new Values(cloud,local,local);
         if (cloud.equals(base)) return new Values(local,local,local);
         if (local.equals(base)) return new Values(cloud,cloud,cloud);
-        if (cloud.isObject() && local.isObject() && (base.isObject() || base.isMissingNode())) {
+        boolean binding=path.startsWith("/slots/") && path.chars().filter(c->c=='/').count()==3;
+        if (!binding && cloud.isObject() && local.isObject() && (base.isObject() || base.isMissingNode())) {
             var keys=new TreeSet<String>();
             base.fieldNames().forEachRemaining(keys::add);
             cloud.fieldNames().forEachRemaining(keys::add);

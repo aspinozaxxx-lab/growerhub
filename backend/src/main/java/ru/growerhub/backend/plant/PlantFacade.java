@@ -448,6 +448,39 @@ public class PlantFacade {
         }
     }
 
+    public record FarmPlant(java.util.UUID key,String name,LocalDateTime plantedAt,String type,String strain,String stage) {}
+
+    @Transactional(readOnly = true)
+    public FarmPlant farmPlant(Integer id,AuthenticatedUser owner) {
+        var p=requireUserPlant(id,owner);
+        return new FarmPlant(p.getFarmLinkId(),p.getName(),p.getPlantedAt(),p.getPlantType(),p.getStrain(),p.getGrowthStage());
+    }
+
+    @Transactional
+    public int acceptFarmPlant(FarmPlant card,AuthenticatedUser owner) {
+        lockOwner(owner);
+        if (card==null || card.key()==null || card.name()==null || card.name().isBlank())
+            throw new DomainException("bad_request","Проверьте карточку растения");
+        for (var p:plantRepository.findAllByUserId(requireUserId(owner))) {
+            if (p.getFarmLinkId().equals(card.key())) {
+                if (!card.name().equals(p.getName()) || !java.util.Objects.equals(card.plantedAt(),p.getPlantedAt())
+                        || !java.util.Objects.equals(card.type(),p.getPlantType()) || !java.util.Objects.equals(card.strain(),p.getStrain())
+                        || !java.util.Objects.equals(card.stage(),p.getGrowthStage())) {
+                    var update=new PlantUpdateCommand(card.name(),card.plantedAt(),card.type(),card.strain(),card.stage(),null,null,card.plantedAt()==null);
+                    updatePlant(p.getId(),update,owner);
+                    if (card.type()==null) p.setPlantType(null);
+                    if (card.strain()==null) p.setStrain(null);
+                    if (card.stage()==null) p.setGrowthStage(null);
+                }
+                return p.getId();
+            }
+        }
+        var save=new PlantCreateCommand(card.name(),card.plantedAt(),card.type(),card.strain(),card.stage(),null,null,card.plantedAt()==null);
+        var created=createPlant(save,owner);
+        requireUserPlant(created.id(),owner).setFarmLinkId(card.key());
+        return created.id();
+    }
+
     public record PlantCreateCommand(
             String name, LocalDateTime plantedAt, String plantType, String strain, String growthStage,
             String description, String locationLabel, boolean dateUnknown, String avatarKey, String avatarStage

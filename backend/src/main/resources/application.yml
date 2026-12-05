@@ -15,6 +15,8 @@ deployment:
     gateway: ${LOCAL_EXCHANGE_URL:http://exchange}
     # Interval mezhdu obrabotkoj lokalnyh reshenij.
     exchange-period: PT10S
+    # Maksimum razovyh komand odnoj fermy v okne dostavki.
+    command-limit: 32
     reading-batch-size: 48
     reading-clock-tolerance: PT2M
     login-ttl: PT5M
