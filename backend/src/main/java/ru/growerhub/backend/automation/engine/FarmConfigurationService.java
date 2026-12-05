@@ -20,8 +20,10 @@ public class FarmConfigurationService {
     private final ObjectProvider<AutomationFacade> api;
 
     private final ControlService controls;
+    private final FarmConfigurationTopology topology;
 
-    public FarmConfigurationService(ObjectMapper json,ObjectProvider<AutomationFacade> api,ControlService controls) {
+    public FarmConfigurationService(ObjectMapper json,ObjectProvider<AutomationFacade> api,ControlService controls,FarmConfigurationTopology topology) {
+        this.topology=topology;
         this.controls=controls;
         this.json=json;
         this.api=api;
@@ -151,14 +153,48 @@ public class FarmConfigurationService {
             }
         }
     }
-    public SettingsExchange outgoing(FarmExecutionEntity f,AuthenticatedUser owner) {
-        var current=snapshot(f.farmId,owner);
-        if (f.settingsBase==null) f.settingsBase=current.toString();
-        return new SettingsExchange(f.generation,read(f.settingsBase),current);
+    private ObjectNode snapshot(int id,AuthenticatedUser owner,boolean linked) {
+        var current=snapshot(id,owner);
+        return linked ? topology.translate(current,topology.index(id,owner),true,null) : current;
+    }
+    private void applyVersion(int id,AuthenticatedUser owner,ObjectNode current,ObjectNode desired) {
+        if (current.equals(desired)) return;
+        if (!current.has("slots")) { apply(id,owner,current,desired); return; }
+        if (!keys(current).equals(keys(desired))) throw invalid();
+        var index=topology.index(id,owner);
+        var oldScenarios=current.path("scenarios");
+        for (String key:keys(desired.path("scenarios"))) {
+            var next=desired.path("scenarios").get(key);
+            if (!oldScenarios.path(key).path("enabled").asBoolean() || !next.path("enabled").isBoolean() || next.get("enabled").asBoolean()) continue;
+            var parts=key.split(":",3);
+            var cfg=json.convertValue(next.get("config"),new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){});
+            var change=new SaveScenariosRequest(List.of(new ScenarioConfigRequest(parts[2],false,cfg)));
+            if ("ROOM".equals(parts[0]) && String.valueOf(id).equals(parts[1])) api.getObject().replaceUserFarmScenarios(owner,id,change);
+            else if ("BOX".equals(parts[0])) api.getObject().replaceGreenhouseScenarios(owner,index.zoneId(parts[1]),change);
+            else throw invalid();
+        }
+        topology.apply(id,owner,current,desired,index);
+        var actual=snapshot(id,owner);
+        var resulting=topology.index(id,owner);
+        apply(id,owner,actual,topology.translate(desired,resulting,false,actual));
+    }
+    public SettingsExchange outgoing(FarmExecutionEntity f,AuthenticatedUser owner) { return outgoing(f,owner,false); }
+    public SettingsExchange outgoing(FarmExecutionEntity f,AuthenticatedUser owner,boolean supported) {
+        var base=read(f.settingsBase);
+        boolean extended=base.has("slots") || supported && read(f.settingsConflicts).isEmpty();
+        var current=snapshot(f.farmId,owner,extended);
+        if (f.settingsBase==null) base=current.deepCopy();
+        else if (extended && !base.has("slots")) {
+            base=topology.translate(base,topology.index(f.farmId,owner),true,null);
+            base.putObject("slots");
+            base.putObject("plantCards");
+        }
+        if (!base.toString().equals(f.settingsBase)) f.settingsBase=base.toString();
+        return new SettingsExchange(f.generation,base,current);
     }
     public SettingsReceipt accept(FarmExecutionEntity f,AuthenticatedUser owner,SettingsExchange req) {
         if (req.base()==null || req.current()==null || req.current().toString().length()>524288 || req.base().toString().length()>524288) throw invalid();
-        var current=snapshot(f.farmId,owner);
+        var current=snapshot(f.farmId,owner,req.current().has("slots"));
         var base=req.base().deepCopy();
         var decisions=read(f.settingsConflicts);
         var remembered=json.createObjectNode();
@@ -173,16 +209,17 @@ public class FarmConfigurationService {
             remembered.set(path,prior);
         }
         var result=FarmSettingsMerge.merge(base,current,req.current());
-        apply(f.farmId,owner,current,result.cloud());
+        applyVersion(f.farmId,owner,current,result.cloud());
+        if (!result.agreed().toString().equals(f.settingsBase)) f.settingsBase=result.agreed().toString();
         String issues=result.conflicts().deepCopy().setAll(remembered).toString();
         if (!issues.equals(f.settingsConflicts)) f.settingsConflicts=issues;
         return new SettingsReceipt(f.generation,result.local(),result.agreed(),result.conflicts());
     }
     public void received(FarmExecutionEntity f,AuthenticatedUser owner,SettingsExchange sent,SettingsReceipt receipt) {
         if (!f.generation.equals(receipt.generation()) || !read(f.settingsBase).equals(sent.base())) return;
-        var current=snapshot(f.farmId,owner);
+        var current=snapshot(f.farmId,owner,sent.current().has("slots"));
         if (!current.equals(sent.current())) return;
-        apply(f.farmId,owner,current,receipt.changes());
+        applyVersion(f.farmId,owner,current,receipt.changes());
         f.settingsBase=receipt.baseline().toString();
         f.settingsConflicts=receipt.conflicts().toString();
     }
@@ -191,7 +228,7 @@ public class FarmConfigurationService {
         var conflicts=read(f.settingsConflicts);
         if (request==null || request.path()==null || !conflicts.has(request.path()) ||
                 !conflicts.get(request.path()).equals(request.expected())) throw invalid();
-        var current=snapshot(f.farmId,owner);
+        var current=snapshot(f.farmId,owner,read(f.settingsBase).has("slots"));
         var here=local?"local":"cloud";
         var pointer=com.fasterxml.jackson.core.JsonPointer.compile(request.path());
         if (!current.at(pointer).equals(request.expected().path(here))) throw invalid();
@@ -200,7 +237,7 @@ public class FarmConfigurationService {
         var parent=(ObjectNode)desired.at(pointer.head());
         String key=pointer.last().getMatchingProperty();
         if (selected.isMissingNode()) parent.remove(key); else parent.set(key,selected);
-        apply(f.farmId,owner,current,desired);
+        applyVersion(f.farmId,owner,current,desired);
         if (local) {
             var base=read(f.settingsBase);
             var other=request.expected().path("cloud");

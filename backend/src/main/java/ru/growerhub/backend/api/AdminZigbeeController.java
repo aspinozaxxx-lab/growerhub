@@ -84,10 +84,10 @@ public class AdminZigbeeController {
             @RequestBody ZigbeeDtos.SetStateRequest request
     ) {
         requireAdmin(user);
-        ZigbeeCommandPublishResult result = automation.setLegacyManualZigbeeProperty(
+        ZigbeeCommandPublishResult result = ru.growerhub.backend.automation.contract.FarmExecutionData.await(automation.requestAdminZigbeeProperty(
                 user, ieeeAddress, "state", request != null ? request.state() : null,
                 request != null ? request.ttlSeconds() : null, request != null ? request.requestId() : null
-        );
+        ));
         return toCommandPublishResponse(result);
     }
 
@@ -98,12 +98,12 @@ public class AdminZigbeeController {
             @RequestBody ZigbeeDtos.SetPropertyRequest request
     ) {
         requireAdmin(user);
-        ZigbeeCommandPublishResult result = automation.setLegacyManualZigbeeProperty(
+        ZigbeeCommandPublishResult result = ru.growerhub.backend.automation.contract.FarmExecutionData.await(automation.requestAdminZigbeeProperty(
                 user, ieeeAddress,
                 request != null ? request.property() : null,
                 request != null ? request.value() : null, request != null ? request.ttlSeconds() : null,
                 request != null ? request.requestId() : null
-        );
+        ));
         return toCommandPublishResponse(result);
     }
 

@@ -29,6 +29,22 @@ public final class FarmExecutionData {
             this(generation, readings, null, List.of());
         }
     }
+    public record Channel(UUID coordinator, String ieee, String property, String scopeType, String scopeId, String role) {}
+    public record ChannelState(Channel channel, ControlData.Status status) {}
+    public record DevicePoll(UUID generation, long revision, List<ChannelState> states) {}
+    public record DeviceCommand(UUID id, Channel channel, Object value, Integer ttl, UUID release, Integer demandRevision) {}
+    public record DeviceDelivery(DeviceCommand command, long validForMillis) {}
+    public record DeviceBatch(UUID generation, long revision, List<DeviceDelivery> commands) {}
+    public record DeviceAnswer(UUID id, ControlData.Status status, String error) {}
+    public record DeviceAck(UUID generation, long revision, DeviceAnswer answer) {}
+
+    public static <T> T await(java.util.concurrent.CompletableFuture<T> result) {
+        try { return result.join(); }
+        catch (java.util.concurrent.CompletionException ex) {
+            if (ex.getCause() instanceof ru.growerhub.backend.common.contract.DomainException domain) throw domain;
+            throw new ru.growerhub.backend.common.contract.DomainException("unavailable","Домашний сервер не подтвердил команду. Проверьте состояние устройства");
+        }
+    }
     public record JoinWindow(UUID coordinator, int seconds, long validForMillis) {}
     public record InventoryRequest(UUID coordinator, String hash) {}
     public record InventoryPage(UUID generation, long revision, InventoryRequest inventory,

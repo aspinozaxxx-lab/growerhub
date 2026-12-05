@@ -35,6 +35,7 @@ import ru.growerhub.backend.automation.engine.WateringPlanEngine;
 import ru.growerhub.backend.automation.engine.RuleService;
 import ru.growerhub.backend.automation.engine.ControlService;
 import ru.growerhub.backend.automation.engine.FarmExecutionService;
+import ru.growerhub.backend.automation.jpa.FarmExecutionEntity;
 import ru.growerhub.backend.automation.engine.FarmCoordinatorPairing;
 import ru.growerhub.backend.zigbee.contract.ZigbeePairing;
 import ru.growerhub.backend.zigbee.contract.ZigbeeCoordinatorSummary;
@@ -161,6 +162,7 @@ public class AutomationFacade {
     private final ControlService controls;
     private final FarmExecutionService execution;
     private final FarmCoordinatorPairing pairing;
+    private final ru.growerhub.backend.automation.engine.FarmManualCommands manualCommands;
     private final ru.growerhub.backend.auth.AuthFacade homeAuth;
     private final int readingBatchSize;
     private final java.time.Duration readingClockTolerance;
@@ -174,6 +176,7 @@ public class AutomationFacade {
             @org.springframework.beans.factory.annotation.Value("${deployment.local.reading-batch-size}") int readingBatchSize,
             @org.springframework.beans.factory.annotation.Value("${deployment.local.reading-clock-tolerance}") java.time.Duration readingClockTolerance,
             FarmCoordinatorPairing pairing,
+            ru.growerhub.backend.automation.engine.FarmManualCommands manualCommands,
             AutomationRoomRepository roomRepository,
             AutomationBoxRepository boxRepository,
             AutomationBoxPlantRepository boxPlantRepository,
@@ -197,6 +200,7 @@ public class AutomationFacade {
     ) {
         this.homeAuth = homeAuth;
         this.pairing = pairing;
+        this.manualCommands = manualCommands;
         this.readingBatchSize = readingBatchSize;
         this.readingClockTolerance = readingClockTolerance;
         this.roomRepository = roomRepository;
@@ -464,10 +468,11 @@ public class AutomationFacade {
         return requireRoom(farm).getName();
     }
 
-    public FarmExecutionData.SettingsExchange localFarmSettings(FarmExecutionData.NodeWork node) {
+    public FarmExecutionData.SettingsExchange localFarmSettings(FarmExecutionData.NodeWork node) { return localFarmSettings(node,false); }
+    public FarmExecutionData.SettingsExchange localFarmSettings(FarmExecutionData.NodeWork node,boolean extended) {
         var owner=new AuthenticatedUser(requireRoom(node.farmId()).getUserId(),"user");
         lockControlOwner(owner.id());
-        return farmConfiguration.outgoing(execution.settingsLocal(node.farmId(),node.generation()),owner);
+        return farmConfiguration.outgoing(execution.settingsLocal(node.farmId(),node.generation()),owner,extended);
     }
     public FarmExecutionData.SettingsReceipt exchangeFarmSettings(int id,String token,FarmExecutionData.SettingsExchange payload) {
         if (payload==null) throw new DomainException("bad_request","Проверьте настройки фермы");
@@ -666,9 +671,15 @@ public class AutomationFacade {
     public void publishFarmEnrollment(String topic,Runnable send) { execution.enroll(topic,send); }
 
     @Transactional(readOnly = true)
-    public List<ControlData.Status> listControls(AuthenticatedUser user) { return controls.list(user); }
+    public List<ControlData.Status> listControls(AuthenticatedUser user) {
+        var all=controls.list(user);
+        if (all.isEmpty() || !execution.hasHomeExecutor(user.id())) return all;
+        var slots=getFarmsOverview(user).farms().stream().flatMap(f->farmBindings(f).stream()).filter(controls::switchChannel)
+                .collect(java.util.stream.Collectors.toMap(AutomationData.ResourceBinding::id,r->r));
+        return all.stream().map(s->reportedControl(user,slots.get(s.resourceId()),s)).toList();
+    }
     @Transactional(readOnly = true)
-    public ControlData.Status getControl(Integer resourceId, AuthenticatedUser user) { return controls.get(resourceId, user); }
+    public ControlData.Status getControl(Integer resourceId, AuthenticatedUser user) { return reportedControl(user,controls.resource(resourceId,user),controls.get(resourceId,user)); }
     public ControlData.Status setManualControl(Integer resourceId, ControlData.Manual request, AuthenticatedUser user) { return controls.manual(resourceId, request, user); }
     public ControlData.Status setControlPolicy(Integer resourceId, ControlData.Policy request, AuthenticatedUser user) { return controls.savePolicy(resourceId, request, user); }
     public ControlData.Status releaseManualControl(Integer resourceId, UUID demandId, int revision, AuthenticatedUser user) { return controls.releaseManual(resourceId, demandId, revision, user); }
@@ -679,6 +690,124 @@ public class AutomationFacade {
     public void executeControlCommand(ControlData.Step step) { controls.execute(step); }
     public void finishControlCommand(ControlData.Step step, boolean success) { controls.finish(step, success); }
     public void maintainControls() { controls.maintain(); }
+
+    private FarmExecutionData.Channel channel(AutomationData.ResourceBinding r) {
+        String scope="BOX".equals(r.scopeType())?requireBox(r.scopeId()).getFarmLinkId().toString():r.scopeId().toString();
+        return new FarmExecutionData.Channel(r.zigbeeCoordinatorId(),r.zigbeeIeeeAddress(),r.commandProperty(),r.scopeType(),scope,r.role());
+    }
+
+    private List<AutomationData.ResourceBinding> farmBindings(AutomationData.UserFarm f) {
+        return java.util.stream.Stream.concat(f.slots().stream(),f.greenhouses().stream().flatMap(g -> g.slots().stream())).toList();
+    }
+
+    private AutomationData.ResourceBinding boundSwitch(AuthenticatedUser owner,UUID coord,String ieee,String property) {
+        return getFarmsOverview(owner).farms().stream().flatMap(f -> farmBindings(f).stream())
+                .filter(controls::switchChannel).filter(r -> coord.equals(r.zigbeeCoordinatorId()) &&
+                        Objects.equals(ieee,r.zigbeeIeeeAddress()) && Objects.equals(property,r.commandProperty())).findFirst().orElse(null);
+    }
+
+    private FarmExecutionEntity homeFor(AuthenticatedUser owner,UUID coord) {
+        if (owner==null || !execution.hasHomeExecutor(owner.id())) return null;
+        var c=zigbeeFacade.getCoordinator(owner,coord);
+        var farm=execution.homeRoute(c.baseTopic());
+        if (farm!=null) {
+            requireOwnedFarm(owner,farm.farmId);
+            execution.sharedTarget(farm.farmId,c.baseTopic());
+        }
+        return farm;
+    }
+
+    public java.util.concurrent.CompletableFuture<ZigbeeCommandPublishResult> requestZigbeeProperty(
+            AuthenticatedUser owner, UUID coord, String ieee, String property, Object value, Integer ttl, UUID id) {
+        var farm=homeFor(owner,coord);
+        if (farm==null) return java.util.concurrent.CompletableFuture.completedFuture(setManualZigbeeProperty(owner,coord,ieee,property,value,ttl,id));
+        var address=ieee==null?null:ieee.trim().toLowerCase(Locale.ROOT);
+        var prop=property==null?null:property.trim().toLowerCase(Locale.ROOT);
+        var r=boundSwitch(owner,coord,address,prop);
+        if (r==null) zigbeeFacade.validateHomeProperty(owner,coord,address,prop,value);
+        var key=r==null ? new FarmExecutionData.Channel(coord,address,prop,null,null,null) : channel(r);
+        var request=new FarmExecutionData.DeviceCommand(id==null?UUID.randomUUID():id,key,value,ttl,null,null);
+        return manualCommands.submit(farm,request).thenApply(done -> new ZigbeeCommandPublishResult("Домашний сервер принял команду",null));
+    }
+
+    public java.util.concurrent.CompletableFuture<ZigbeeCommandPublishResult> requestAdminZigbeeProperty(
+            AuthenticatedUser owner,String ieee,String property,Object value,Integer ttl,UUID id) {
+        if (owner==null || !owner.isAdmin()) throw new DomainException("forbidden","Нужны права администратора");
+        var device=zigbeeFacade.getDevicesForUser(owner).stream().filter(d -> d.device().ieeeAddress().equalsIgnoreCase(ieee)).findFirst()
+                .orElseThrow(() -> new DomainException("not_found","Устройство не найдено среди ваших координаторов"));
+        if (homeFor(owner,device.coordinatorId())!=null) return requestZigbeeProperty(owner,device.coordinatorId(),ieee,property,value,ttl,id);
+        return java.util.concurrent.CompletableFuture.completedFuture(setLegacyManualZigbeeProperty(owner,ieee,property,value,ttl,id));
+    }
+
+    public java.util.concurrent.CompletableFuture<ControlData.Status> requestResourceControl(Integer id,ControlData.Manual request,
+            UUID release,Integer revision,AuthenticatedUser owner) {
+        var bound=controls.resource(id,owner);
+        var farm=homeFor(owner,bound.zigbeeCoordinatorId());
+        if (farm==null) return java.util.concurrent.CompletableFuture.completedFuture(release==null ?
+                controls.manual(id,request,owner) : controls.releaseManual(id,release,revision,owner));
+        if (release==null && (request==null || request.requestId()==null || request.value()==null))
+            throw new DomainException("bad_request","Проверьте параметры ручной команды");
+        var cmd=new FarmExecutionData.DeviceCommand(release==null?request.requestId():UUID.randomUUID(),channel(bound),
+                release==null?request.value():null,release==null?request.ttlSeconds():null,release,revision);
+        var policy=controls.get(id,owner).policy();
+        return manualCommands.submit(farm,cmd).thenApply(answer -> answer.status().forBinding(id,policy));
+    }
+
+    public FarmExecutionData.DevicePoll devicePoll(FarmExecutionData.NodeWork node) {
+        var f=execution.settingsLocal(node.farmId(),node.generation());
+        if (f.revision!=node.revision()) throw new DomainException("conflict","Режим фермы изменился");
+        var owner=new AuthenticatedUser(requireRoom(f.farmId).getUserId(),"user");
+        var farm=getFarmsOverview(owner).farms().stream().filter(x->x.id().equals(f.farmId)).findFirst().orElseThrow();
+        var slots=farmBindings(farm).stream().filter(controls::switchChannel)
+                .collect(java.util.stream.Collectors.toMap(AutomationData.ResourceBinding::id,r->r));
+        var states=controls.list(owner).stream().filter(s->slots.containsKey(s.resourceId()))
+                .map(s->new FarmExecutionData.ChannelState(channel(slots.get(s.resourceId())),s)).toList();
+        return new FarmExecutionData.DevicePoll(f.generation,f.revision,states);
+    }
+
+    public FarmExecutionData.DeviceBatch pollDeviceCommands(int id,String token,FarmExecutionData.DevicePoll poll) {
+        var f=execution.settingsCloud(id,token,poll.generation());
+        if (f.revision!=poll.revision() || poll.states()==null) throw new DomainException("conflict","Режим фермы изменился");
+        var states=new java.util.HashMap<FarmExecutionData.Channel,ControlData.Status>();
+        for (var state:poll.states()) if (state!=null && state.channel()!=null && state.status()!=null)
+            states.put(state.channel(),state.status());
+        return new FarmExecutionData.DeviceBatch(f.generation,f.revision,manualCommands.poll(f,Map.copyOf(states)));
+    }
+
+    public FarmExecutionData.DeviceAnswer applyHomeCommand(FarmExecutionData.NodeWork node,FarmExecutionData.DeviceCommand cmd,long deadline) {
+        var f=execution.settingsLocal(node.farmId(),node.generation());
+        if (f.revision!=node.revision() || execution.localPolicy(f.farmId)!=null)
+            throw new DomainException("conflict","Режим фермы изменился");
+        var owner=new AuthenticatedUser(requireRoom(f.farmId).getUserId(),"user");
+        var ch=cmd.channel();
+        var coord=zigbeeFacade.getCoordinator(owner,ch.coordinator());
+        execution.sharedTarget(f.farmId,coord.baseTopic());
+        var bound=boundSwitch(owner,coord.id(),ch.ieee(),ch.property());
+        if (bound!=null && !Objects.equals("BOX".equals(bound.scopeType())?requireBox(bound.scopeId()).getRoomId():bound.scopeId(),f.farmId))
+            throw new DomainException("forbidden","Канал находится в другой ферме");
+        if (bound==null ? ch.role()!=null : !channel(bound).equals(ch))
+            throw new DomainException("conflict","Назначение устройства изменилось. Обновите страницу");
+        if (System.nanoTime()-deadline>=0) throw new DomainException("conflict","Срок команды истёк");
+        if (bound!=null) {
+            var status=cmd.release()!=null ? controls.releaseManual(bound.id(),cmd.release(),cmd.demandRevision(),owner)
+                    : controls.manual(bound.id(),new ControlData.Manual(cmd.id(),cmd.value(),cmd.ttl()==null?controls.defaultManualTtlSeconds():cmd.ttl()),owner);
+            return new FarmExecutionData.DeviceAnswer(cmd.id(),status,null);
+        }
+        if (cmd.release()!=null) throw new DomainException("conflict","Канал управления изменился");
+        zigbeeFacade.setDeviceProperty(owner,coord.id(),ch.ieee(),ch.property(),cmd.value());
+        return new FarmExecutionData.DeviceAnswer(cmd.id(),null,null);
+    }
+
+    public void confirmDeviceCommand(int id,String token,FarmExecutionData.DeviceAck ack) {
+        var f=execution.settingsCloud(id,token,ack.generation());
+        if (f.revision==ack.revision() && ack.answer()!=null) manualCommands.complete(f,ack.answer());
+    }
+
+    private ControlData.Status reportedControl(AuthenticatedUser owner,AutomationData.ResourceBinding slot,ControlData.Status stored) {
+        var farm=homeFor(owner,slot.zigbeeCoordinatorId());
+        var latest=farm==null?null:manualCommands.state(farm,channel(slot));
+        return latest==null?stored:latest.forBinding(slot.id(),stored.policy());
+    }
 
     public ru.growerhub.backend.zigbee.contract.ZigbeeCommandPublishResult setManualZigbeeProperty(
             AuthenticatedUser user, UUID coordinator, String ieee, String property, Object value, Integer ttl, UUID requestId) {
@@ -1056,6 +1185,17 @@ public class AutomationFacade {
         }
         boxRepository.save(greenhouse);
         return buildFarmsOverview(user);
+    }
+
+    public int createLinkedGreenhouse(AuthenticatedUser owner,int farm,UUID key,String name,boolean enabled) {
+        var room=requireOwnedFarm(owner,farm);
+        lockControlOwner(owner.id());
+        if (key==null || boxRepository.findAllByRoom_UserIdOrderByNameAscIdAsc(owner.id()).stream().anyMatch(b->b.getFarmLinkId().equals(key)))
+            throw new DomainException("conflict","Теплица уже существует");
+        var box=AutomationBoxEntity.create(room,requiredName(name),nowUtc());
+        box.setEnabled(enabled);
+        box.setFarmLinkId(key);
+        return boxRepository.saveAndFlush(box).getId();
     }
 
     public AutomationData.FarmsOverview updateGreenhouse(

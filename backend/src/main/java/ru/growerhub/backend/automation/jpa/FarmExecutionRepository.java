@@ -7,6 +7,8 @@ import org.springframework.data.repository.query.Param;
 
 public interface FarmExecutionRepository extends JpaRepository<FarmExecutionEntity, Integer> {
     boolean existsByAuthorityNot(String authority);
+    @Query("select count(f)>0 from FarmExecutionEntity f where f.authority <> 'cloud' and f.farmId in (select r.id from AutomationRoomEntity r where r.userId=:owner)")
+    boolean hasDelegatedFarm(@Param("owner") Integer owner);
     boolean existsByFarmIdAndGenerationAndLinkHash(int farmId, java.util.UUID generation, String linkHash);
     java.util.List<FarmExecutionEntity> findByNodeTokenIsNotNull();
     @Lock(LockModeType.PESSIMISTIC_WRITE)

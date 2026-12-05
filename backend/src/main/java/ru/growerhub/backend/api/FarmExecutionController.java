@@ -70,7 +70,7 @@ public class FarmExecutionController {
     public ResponseEntity<Pairing> pair(@PathVariable int farm, @AuthenticationPrincipal AuthenticatedUser user) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(automation.pairFarmNode(farm,user));
     }
-    @PostMapping(value="/api/farm-node/{farm}/report", params={"!home-login","!observations","!zigbee-catalog"})
+    @PostMapping(value="/api/farm-node/{farm}/report", params={"!home-login","!observations","!zigbee-catalog","!device-commands","!device-result"})
     public Receipt report(@PathVariable int farm, @RequestHeader(value="X-Farm-Link",required=false) String link, @RequestBody Report report) {
         return automation.receiveFarmReport(farm,link,report);
     }
@@ -106,6 +106,15 @@ public class FarmExecutionController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(automation.acceptFarmReadings(farm,link,payload));
     }
 
+    @PostMapping(value="/api/farm-node/{farm}/report",params="device-commands")
+    public DeviceBatch deviceCommands(@PathVariable int farm,@RequestHeader("X-Farm-Link") String link,@RequestBody DevicePoll request) {
+        return automation.pollDeviceCommands(farm,link,request);
+    }
+    @PostMapping(value="/api/farm-node/{farm}/report",params="device-result")
+    public boolean deviceResult(@PathVariable int farm,@RequestHeader("X-Farm-Link") String link,@RequestBody DeviceAck ack) {
+        automation.confirmDeviceCommand(farm,link,ack);
+        return true;
+    }
     @PostMapping(value="/api/farm-node/{farm}/report",params={"zigbee-catalog","!home-login","!observations"})
     public boolean coordinatorInventory(@PathVariable int farm,@RequestHeader("X-Farm-Link") String link,
             @RequestBody InventoryPage page) {

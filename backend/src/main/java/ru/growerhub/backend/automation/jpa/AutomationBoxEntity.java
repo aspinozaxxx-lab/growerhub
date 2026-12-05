@@ -14,6 +14,17 @@ import java.time.LocalDateTime;
 @Entity
 @Table(name = "automation_boxes")
 public class AutomationBoxEntity {
+    @Column(name = "farm_link_id")
+    private java.util.UUID farmLinkId;
+
+    public java.util.UUID getFarmLinkId() {
+        if (farmLinkId != null) return farmLinkId;
+        String original = "growerhub/box/" + id + "/" + createdAt;
+        return java.util.UUID.nameUUIDFromBytes(original.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    public void setFarmLinkId(java.util.UUID value) { this.farmLinkId = value; }
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "id", nullable = false)

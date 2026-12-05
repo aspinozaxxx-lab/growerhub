@@ -75,7 +75,7 @@ public class AuthService {
         if (user == null) throw new DomainException("not_found", "Владелец фермы не найден");
         String verifier = user.active() ? identityRepository.findByUserIdAndProvider(owner, PROVIDER_LOCAL)
                 .map(identity -> passwordHasher.forFarm(identity.getPasswordHash(), generation)).orElse(null) : null;
-        return new ru.growerhub.backend.auth.contract.HomeAccount(owner, user.email(), user.username(), user.active(), verifier);
+        return new ru.growerhub.backend.auth.contract.HomeAccount(owner, user.email(), user.username(), user.active(), verifier, user.timezone());
     }
 
     public void receiveFarmOwner(Integer owner, ru.growerhub.backend.auth.contract.HomeAccount profile) {
@@ -90,8 +90,9 @@ public class AuthService {
         account.offlineVerifier = profile.offlineVerifier();
         homeAccounts.save(account);
         var user = userFacade.getUser(owner);
-        if (!java.util.Objects.equals(user.email(), profile.email()) || !java.util.Objects.equals(user.username(), profile.username()))
-            userFacade.updateProfile(owner, profile.email(), profile.username(), null);
+        if (!java.util.Objects.equals(user.email(), profile.email()) || !java.util.Objects.equals(user.username(), profile.username())
+                || profile.timezone() != null && !java.util.Objects.equals(user.timezone(), profile.timezone()))
+            userFacade.updateProfile(owner, profile.email(), profile.username(), profile.timezone());
         if (user.active() != profile.active()) userFacade.updateUser(owner, null, null, profile.active());
     }
 

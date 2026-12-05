@@ -691,6 +691,16 @@ public class ZigbeeFacade {
     }
 
     @Transactional(readOnly = true)
+    public void validateHomeProperty(AuthenticatedUser owner, UUID id, String ieee, String property, Object value) {
+        requireSelfService(owner);
+        var coordinator=findOwnedCoordinator(owner,id);
+        String p=normalizeProperty(property);
+        if (!selfServiceSettings.getWritableProperties().contains(p))
+            throw new DomainException("bad_request","Свойство Zigbee недоступно для безопасного управления");
+        normalizedCommand(coordinator.getId(),findControllableDevice(coordinator.getId(),ieee),p,value);
+    }
+
+    @Transactional(readOnly = true)
     public ru.growerhub.backend.zigbee.contract.ZigbeeControlObservation controlObservation(
             AuthenticatedUser user, UUID coordinatorPublicId, String ieeeAddress, String property) {
         var coordinator = findOwnedCoordinator(user, coordinatorPublicId);
@@ -1326,6 +1336,12 @@ public class ZigbeeFacade {
     ) {
         ZigbeeDeviceSnapshotEntity device = findControllableDevice(coordinatorId, ieeeAddress);
         String normalizedProperty = normalizeProperty(property);
+        value=normalizedCommand(coordinatorId,device,normalizedProperty,value);
+        commandGateway.publishSet(baseTopic, device.getFriendlyName(), Map.of(normalizedProperty, value));
+        return new ZigbeeCommandPublishResult("set command published",baseTopic + "/" + device.getFriendlyName() + "/set");
+    }
+
+    private Object normalizedCommand(Integer coordinatorId,ZigbeeDeviceSnapshotEntity device,String normalizedProperty,Object value) {
         if (value == null) {
             throw new DomainException("bad_request", "Поле value обязательно");
         }
@@ -1339,11 +1355,7 @@ public class ZigbeeFacade {
             else if (feature.valueOff() != null && (requested.equalsIgnoreCase("OFF") || requested.equalsIgnoreCase(String.valueOf(feature.valueOff())))) value = feature.valueOff();
         }
         wateringService.requireGenericCommandAllowed(coordinatorId, device, normalizedProperty, value);
-        commandGateway.publishSet(baseTopic, device.getFriendlyName(), Map.of(normalizedProperty, value));
-        return new ZigbeeCommandPublishResult(
-                "set command published",
-                baseTopic + "/" + device.getFriendlyName() + "/set"
-        );
+        return value;
     }
 
     @Transactional
@@ -2026,7 +2038,7 @@ public class ZigbeeFacade {
             reading.setValueText(value.toString());
             return;
         }
-        reading.setValueText(value != null ? value.toString() : null);
+        reading.setValueText(value != null ? value.toString().replace("\u0000", "") : null);
     }
 
     private Double normalizedHistoryValue(ZigbeeDevicePropertyReadingEntity row) {
