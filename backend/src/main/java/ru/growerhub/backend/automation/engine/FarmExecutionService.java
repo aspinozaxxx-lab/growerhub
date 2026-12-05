@@ -82,7 +82,7 @@ public class FarmExecutionService {
         return targets.findById(topic).flatMap(t -> farms.findById(t.farmId))
                 .filter(f -> !"cloud".equals(f.authority) && !leased(f)).orElse(null);
     }
-    private boolean leased(FarmExecutionEntity f) {
+    public boolean leased(FarmExecutionEntity f) {
         return !local.enabled() && "local".equals(f.authority) && "reliability".equals(f.mode)
                 && "cloud".equals(f.standbyPhase) && f.standbyUntil != null && clock.instant().isBefore(f.standbyUntil);
     }
@@ -91,7 +91,7 @@ public class FarmExecutionService {
         if (local.enabled()) {
             var gate=localGate(f);
             if (gate==null) return null;
-            return new StandbyStatus(gate, null);
+            return new StandbyStatus("local".equals(gate) && "island".equals(f.standbyPhase) ? "local_waiting_history" : gate, null);
         }
         if (f.standbyPhase==null) return null;
         String executor=leased(f) ? "cloud" : "local".equals(f.standbyPhase) ? "local" : "waiting";
@@ -134,6 +134,7 @@ public class FarmExecutionService {
             case "assume" -> {
                 if (request.epoch()>f.standbyEpoch) {
                     if (leased(f)) throw conflict("Предыдущее право управления ещё действует");
+                    if (request.runtime()!=null) request.runtime().remove("localMergeSince");
                     if (request.runtime()!=null && !farms.acceptRuntime(id, request.runtime().toString()))
                         throw conflict("Журнал выполнения ещё не принят");
                     f.standbyWaterReady=request.runtime()!=null;
@@ -474,7 +475,7 @@ public class FarmExecutionService {
     public Policy localPolicy(int id) {
         if (!local.enabled() || local.observeOnly()) return null;
         var f=farms.lock(id).orElseThrow();
-        if (!canExecute(f)) return null;
+        if (!canExecute(f) || "island".equals(f.standbyPhase)) return null;
         var inFlight=changes.findByFarmIdAndGenerationAndStatusOrderByRequestedAtDesc(id,f.generation,"applying");
         var candidates=inFlight.isEmpty() ? pendingRows(f) : inFlight;
         var c=candidates.stream().filter(a -> a.baseRevision==f.revision && !a.applyAfter.isAfter(clock.instant()) &&
@@ -527,12 +528,22 @@ public class FarmExecutionService {
         f.mode="cloud"; f.revision++; f.acceptedChange=request.change();
         return view(f);
     }
+    public boolean mayRunRule(String scope,Integer id) {
+        return mayRunScope(scope,id,true);
+    }
     public boolean mayRunScope(String scope, Integer id) {
+        return mayRunScope(scope,id,false);
+    }
+    private boolean mayRunScope(String scope,Integer id,boolean rule) {
         if (!local.enabled() && !farms.existsByAuthorityNot("cloud")) return true;
-        if (id == null) return false;
-        if ("ROOM".equals(scope)) return mayRun(id);
-        if ("BOX".equals(scope)) return boxes.findById(id).map(b -> mayRun(b.getRoomId())).orElse(false);
-        return false;
+        if (id==null || local.observeOnly() || paused()) return false;
+        Integer farmId=switch(scope) {
+            case "ROOM" -> id;
+            case "BOX" -> boxes.findById(id).map(b -> b.getRoomId()).orElse(null);
+            default -> null;
+        };
+        return farmId!=null && farms.findById(farmId).map(f -> canExecute(f)
+                && (!rule || f.standbySince==null || !"reliability".equals(f.mode) || f.standbyWaterReady)).orElse(!local.enabled());
     }
     private boolean canExecute(FarmExecutionEntity f) {
         if (local.enabled()) {

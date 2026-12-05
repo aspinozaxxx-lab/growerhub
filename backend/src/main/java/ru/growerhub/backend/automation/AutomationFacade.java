@@ -578,6 +578,8 @@ public class AutomationFacade {
             throw new DomainException("bad_request","Некорректная порция показаний");
         var farm = execution.settingsCloud(id,token,payload.generation());
         var owner = requireRoom(id).getUserId();
+        if (execution.leased(farm)) return new FarmExecutionData.ObservationReceipt(farm.generation,
+                homeAuth.farmOwner(owner,farm.generation), farm.revision, List.of(), List.of());
         var routes = execution.registeredRoutes(id);
         var latest = LocalDateTime.ofInstant(clock.instant().plus(readingClockTolerance), ZoneOffset.UTC);
         for (var reading : payload.readings()) {

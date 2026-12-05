@@ -20,6 +20,7 @@ ROOT = app.ROOT
 LEDGER = ROOT / "updates/standby.json"
 GATE = ROOT / "broker/authority/owner.json"
 NATIVE_CLOSED = ROOT / "updates/native-standby-closed"
+PROVISION = ROOT / "updates/native-ingress-install.json"
 SOCKET = "growerhub-native.socket"
 PROXY = "growerhub-native.service"
 PERIOD = 6
@@ -33,7 +34,10 @@ def unit(*args):
 
 
 def ready_proxy(address):
-    return app.config().get("LOCAL_MQTT_BIND_IP") == "127.0.0.1" and (Path("/etc/systemd/system") / SOCKET).is_file()
+    cfg=app.config()
+    return (not PROVISION.exists() and cfg.get("LOCAL_MQTT_BIND_IP")=="127.0.0.1"
+            and cfg.get("LOCAL_MQTT_BIND_PORT")=="18883" and cfg.get("LOCAL_LAN_IP")==address
+            and (Path("/etc/systemd/system") / SOCKET).is_file())
 
 
 def install_proxy(address):
@@ -48,9 +52,14 @@ def install_proxy(address):
     proxyd = next((p for p in ("/usr/lib/systemd/systemd-socket-proxyd","/lib/systemd/systemd-socket-proxyd") if Path(p).is_file()),None)
     if not proxyd:
         raise ValueError("systemd-socket-proxyd unavailable")
-    import socket
-    with socket.socket() as test:
-        test.bind(("127.0.0.1",18883))
+    old=app.load(PROVISION)
+    if old is None:
+        import socket
+        with socket.socket() as test:
+            test.bind(("127.0.0.1",18883))
+        cfg=app.config()
+        old={key:cfg.get(key) for key in ("LOCAL_MQTT_BIND_IP","LOCAL_MQTT_BIND_PORT")}
+        app.atomic(PROVISION,json.dumps(old).encode(),0o600)
     base = Path("/etc/systemd/system")
     app.atomic(base / SOCKET, ("[Unit]\nDescription=Grovika LAN MQTTS\nConditionPathExists=!"+str(NATIVE_CLOSED)+
             "\n[Socket]\nListenStream="+address+":8883\n[Install]\nWantedBy=sockets.target\n").encode(),0o644)
@@ -58,16 +67,18 @@ def install_proxy(address):
             "\nAfter="+SOCKET+"\n[Service]\nDynamicUser=yes\nNoNewPrivileges=yes\nExecStart="+proxyd+
             " 127.0.0.1:18883\n").encode(),0o644)
     unit("daemon-reload")
-    cfg=app.config()
-    old={key:cfg.get(key) for key in ("LOCAL_MQTT_BIND_IP","LOCAL_MQTT_BIND_PORT")}
     try:
         app.select_runtime(dict(LOCAL_MQTT_BIND_IP="127.0.0.1",LOCAL_MQTT_BIND_PORT="18883"))
         app.compose("--profile","mqtt","up","-d","--no-deps","--pull","never","broker",timeout=75)
+        if app.compose("port","broker","8883",timeout=8).strip()!="127.0.0.1:18883":
+            raise ValueError("Dedicated broker mapping did not change")
         unit("enable","--now",SOCKET)
+        PROVISION.unlink()
     except Exception:
         unit("disable","--now",SOCKET)
         app.select_runtime(old)
         app.compose("--profile","mqtt","up","-d","--no-deps","--pull","never","broker",timeout=75)
+        PROVISION.unlink(missing_ok=True)
         raise
 
 
@@ -76,8 +87,8 @@ def native(close):
         if not NATIVE_CLOSED.exists():
             app.atomic(NATIVE_CLOSED,b"closed",0o600)
         unit("stop",SOCKET,PROXY)
-    elif NATIVE_CLOSED.exists():
-        NATIVE_CLOSED.unlink()
+    elif NATIVE_CLOSED.exists() or ready_proxy(app.config()["LOCAL_LAN_IP"]):
+        NATIVE_CLOSED.unlink(missing_ok=True)
         try: unit("start",SOCKET)
         except Exception:
             app.atomic(NATIVE_CLOSED,b"closed",0o600)
@@ -171,6 +182,8 @@ def restore_book(job,book):
     generation=str(uuid.UUID(job["generation"]))
     if not isinstance(book,dict) or book.get("v")!=1:
         raise ValueError("Missing recovery checkpoint")
+    if job.get("islandAt") is not None:
+        book={**book,"localMergeSince":job["islandAt"]}
     encoded=base64.b64encode(json.dumps(book).encode()).decode("ascii")
     result=local_sql(job,f"""BEGIN;
       WITH locked AS (SELECT farm_id FROM farm_execution WHERE farm_id={farm} AND generation='{generation}' AND authority='local'
@@ -184,6 +197,13 @@ def restore_book(job,book):
     if len(rows)!=2 or rows[0]!="t":
         raise ValueError("Farm changed during recovery")
     return float(rows[1])
+
+
+def disconnected(job,state,now):
+    if not state or not state.get("good") or now-job.get("cloudSeen",now)<65:
+        return False
+    persist(job,"island-start",islandAt=job.get("islandAt") or state["dbTime"])
+    return True
 
 
 def watch(job,state,now):
@@ -217,7 +237,7 @@ def watch(job,state,now):
             return
         reply=remote(job,"probe")
         epoch=max(job["epoch"],reply["epoch"])+1
-        persist(job,"asking",epoch=epoch)
+        persist(job,"asking",epoch=epoch,cloudSeen=now)
         stage="asking"
     if stage=="asking":
         fence(job,"fenced")
@@ -234,12 +254,15 @@ def watch(job,state,now):
             if exc.code!=409: raise
             current=remote(job,"probe")
             if current.get("phase")=="cloud" and current["epoch"]==job["epoch"]:
-                persist(job,"cloud")
+                persist(job,"cloud",cloudSeen=now)
                 return
+            raise
+        except (URLError,TimeoutError,ConnectionError):
+            if disconnected(job,state,now): return
             raise
         if reply.get("phase")!="cloud" or not 0<reply.get("leaseSeconds",0)<=60:
             raise ValueError("Cloud did not accept the lease")
-        persist(job,"cloud")
+        persist(job,"cloud",cloudSeen=now)
         fence(job,"cloud")
         return
     if stage=="cloud":
@@ -257,38 +280,92 @@ def watch(job,state,now):
                 if current.get("phase")!="cloud": raise ValueError("Unexpected cloud owner")
                 persist(job,"resuming",epoch=current["epoch"]+1)
                 return
-            if reply.get("phase")=="cloud": fence(job,"cloud")
+            except (URLError,TimeoutError,ConnectionError):
+                if disconnected(job,state,now): return
+                raise
+            if reply.get("phase")=="cloud":
+                job["cloudSeen"]=now
+                fence(job,"cloud")
             return
         persist(job,"returning")
         stage="returning"
     if stage=="resuming":
-        current=remote(job,"probe")
-        if current["epoch"]!=job["epoch"] or current.get("phase")!="cloud":
-            remote(job,"resume")
-        persist(job,"cloud")
+        try:
+            current=remote(job,"probe")
+            if current["epoch"]!=job["epoch"] or current.get("phase")!="cloud":
+                remote(job,"resume")
+        except HTTPError: raise
+        except (URLError,TimeoutError,ConnectionError):
+            if disconnected(job,state,now): return
+            raise
+        persist(job,"cloud",cloudSeen=now)
         return
+    if stage=="island-start":
+        if not state or not state.get("good"): return
+        fence(job,"fenced")
+        native(False)
+        farm=int(job["farm"])
+        changed=local_sql(job,f"""UPDATE farm_execution SET standby_phase='island',standby_water_ready=false,
+              standby_since=clock_timestamp() WHERE farm_id={farm} AND generation='{uuid.UUID(job["generation"])}'
+              AND authority='local' AND mode='reliability' AND revision={int(job['revision'])} RETURNING farm_id;""")
+        if changed!=str(farm): return
+        fence(job,"local")
+        persist(job,"island")
+        return
+    if stage=="island":
+        if not state or not state.get("good") or not state.get("sync") or state["sync"]<job["islandAt"]: return
+        # Oblachnye komandy uzhe zakryty na koordinatore. Dlya poliva nuzhen zhurnal.
+        current=remote(job,"probe")
+        if current.get("phase")=="local":
+            if current["epoch"]>job["epoch"]: raise ValueError("Unexpected cloud epoch")
+            farm=int(job["farm"])
+            changed=local_sql(job,f"""UPDATE farm_execution SET standby_phase='local',standby_water_ready=true
+                WHERE farm_id={farm} AND generation='{uuid.UUID(job["generation"])}' AND mode='reliability'
+                AND authority='local' AND revision={int(job['revision'])} RETURNING farm_id;""")
+            if changed==str(farm):
+                persist(job,"local",lastGood=now,recoveryContact=None,islandAt=None)
+            return
+        if remote(job,"close").get("phase")!="closed": return
+        persist(job,"returning",cloudSeen=now)
+        stage="returning"
     if stage=="returning":
         fence(job,"fenced")
-        reply=remote(job,"close")
+        try: reply=remote(job,"close")
+        except HTTPError: raise
+        except (URLError,TimeoutError,ConnectionError):
+            if disconnected(job,state,now): return
+            raise
         if reply.get("phase")!="closed": raise ValueError("Cloud still executing")
         native(False)
         if not state: return
         since=restore_book(job,reply.get("runtime"))
-        persist(job,"reconcile",since=since)
+        persist(job,"reconcile",since=since,cloudSeen=now)
         return
     if stage=="reconcile":
-        if not state or not state["good"] or not state["sync"] or state["sync"]<job["since"]: return
-        reply=remote(job,"home")
+        if not state or not state["good"]: return
+        if not state["sync"] or state["sync"]<job["since"]:
+            if now-job.get("cloudSeen",now)>=65:
+                try: remote(job,"probe"); job["cloudSeen"]=now
+                except HTTPError: raise
+                except (URLError,TimeoutError,ConnectionError):
+                    if disconnected(job,state,now): return
+                    raise
+            return
+        try: reply=remote(job,"home")
+        except HTTPError: raise
+        except (URLError,TimeoutError,ConnectionError):
+            if disconnected(job,state,now): return
+            raise
         if reply.get("phase")!="local": raise ValueError("Cloud did not release control")
         farm=int(job["farm"])
         local_sql(job,f"UPDATE farm_execution SET standby_phase='local' WHERE farm_id={farm} AND generation='{uuid.UUID(job['generation'])}';")
         fence(job,"local")
-        persist(job,"local",lastGood=now,recoveryContact=None)
+        persist(job,"local",lastGood=now,recoveryContact=None,islandAt=None)
 
 
 def main():
     job=app.load(LEDGER)
-    if job: job["lastGood"]=time.monotonic()
+    if job: job["lastGood"]=job["cloudSeen"]=time.monotonic()
     while not stop.is_set():
         try:
             cfg=app.config()
@@ -306,9 +383,9 @@ def main():
                             route=app.load(GATE)
                             if not route or route.get("generation")!=gen: raise ValueError("Coordinator generation mismatch")
                             resume=route.get("owner")!="local" or state["phase"] not in (None,"local") or (armed or {}).get("owner","local")!="local"
-                            persist(job,"returning" if resume else "local",epoch=max(1,state["epoch"]),native=exclusive(state),lastGood=time.monotonic())
+                            persist(job,"returning" if resume else "local",epoch=max(1,state["epoch"]),native=exclusive(state),lastGood=time.monotonic(),cloudSeen=time.monotonic())
                             fence(job,"fenced" if resume else "local")
-                            local_sql(job,f"UPDATE farm_execution SET standby_phase='local' WHERE farm_id={int(job['farm'])} AND generation='{uuid.UUID(gen)}';")
+                            if not resume: local_sql(job,f"UPDATE farm_execution SET standby_phase='local' WHERE farm_id={int(job['farm'])} AND generation='{uuid.UUID(gen)}';")
                     if job and job["generation"]==gen:
                         if job["stage"]=="returning" and not job.get("announced") and state and state.get("phase")!="local":
                             current=remote(job,"probe")
@@ -317,7 +394,11 @@ def main():
         except BlockingIOError: pass
         except (ValueError,TypeError,OSError,subprocess.SubprocessError,URLError) as exc:
             # Soderzhimoe zaprosov i sekret privyazki v zhurnal ne popadayut.
-            failure=(job or {}).get("stage","startup"),type(exc).__name__
+            detail=exc.code if isinstance(exc,HTTPError) else (
+                str(exc) if isinstance(exc,ValueError) and str(exc) in {"Missing recovery checkpoint","Farm changed during recovery",
+                "Dedicated broker mapping did not change","Cloud did not accept the lease","Coordinator generation mismatch",
+                "Unexpected cloud epoch","Farm changed during handover","Unexpected cloud owner","Install updated Compose file"} else "")
+            failure=(job or {}).get("stage","startup"),type(exc).__name__,detail
             if failure!=getattr(main,"last_issue",None):
                 print("Ozhidanie rezervnogo marshruta:",*failure,flush=True)
                 main.last_issue=failure

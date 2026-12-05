@@ -32,3 +32,5 @@ When the internet connection drops, the home server continues using local MQTT. 
 ## Return to local control
 
 When the home GrowerHub recovers, the coordinator service closes the cloud command path, transfers the execution history and waits for settings to synchronize. The home server reappears as the controller in Zones. Devices stay paired with the same coordinator. If the home installation is permanently lost, the owner can [return the farm to cloud control](/en/articles/local-growerhub-when-the-internet-goes-offline/).
+
+If the internet goes down while the cloud is in control, the recovered home application can take over lighting, ventilation and manual switching. Watering and multi-step rules wait until it can reconcile their history with the cloud.

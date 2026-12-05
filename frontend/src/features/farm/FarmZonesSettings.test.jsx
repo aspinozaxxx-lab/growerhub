@@ -77,7 +77,7 @@ describe('FarmZonesSettings', () => {
       lastContact: contact, homeUrl: home, standby: { executor: 'cloud', lastContact: contact },
     });
     render(<FarmZonesSettings />);
-    expect(await screen.findByText('Связь с облаком потеряна')).toBeVisible();
+    expect(await screen.findByText('Домашнее приложение недоступно')).toBeVisible();
     expect(screen.getByText('Фермой временно управляет облако')).toBeVisible();
     const link = screen.getByRole('link', { name: 'Открыть домашний GrowerHub' });
     expect(link).toHaveAttribute('href', home);

@@ -76,10 +76,12 @@ $$;
 CREATE FUNCTION gh_apply_standby(f integer, book jsonb) RETURNS boolean
 LANGUAGE plpgsql AS $$
 DECLARE
+    merge_since timestamp;
     owner_id integer; w jsonb; rr jsonb; run jsonb; h jsonb; bind record;
     serial text; coord integer; board integer; pump integer; target text; active_key text;
     cycle bigint; zone_id integer; ekey text; seen timestamp; demand_target text; fingerprint text; rid uuid;
 BEGIN
+    merge_since:=timezone('UTC',to_timestamp((book->>'localMergeSince')::double precision));
     SELECT user_id INTO STRICT owner_id FROM automation_rooms WHERE id=f;
     IF book IS NULL OR book->>'v' IS DISTINCT FROM '1'
        OR jsonb_typeof(book->'water') IS DISTINCT FROM 'array'
@@ -169,7 +171,7 @@ BEGIN
       FROM automation_resource_bindings r,zigbee_coordinators z WHERE d.user_id=owner_id AND d.resource_id=r.id AND r.zigbee_coordinator_id=z.id
         AND z.user_id=owner_id AND EXISTS (SELECT 1 FROM farm_execution_targets t WHERE t.farm_id=f AND t.topic_base=z.base_topic AND NOT t.local_only)
         AND ((r.scope_type='ROOM' AND r.scope_id=f) OR (r.scope_type='BOX' AND EXISTS (SELECT 1 FROM automation_boxes b WHERE b.id=r.scope_id AND b.room_id=f)))
-        AND d.source_type='manual' AND d.status IN ('active','pending','blocked') AND NOT EXISTS (
+        AND d.source_type='manual' AND d.status IN ('active','pending','blocked') AND (merge_since IS NULL OR d.requested_at<merge_since) AND NOT EXISTS (
           SELECT 1 FROM jsonb_array_elements(book->'holds') AS keep(item) WHERE keep.item->>'id'=d.id::text);
     FOR h IN SELECT value FROM jsonb_array_elements(book->'holds') LOOP
         IF (h->>'until')::timestamp<=timezone('UTC',now()) THEN CONTINUE; END IF;
@@ -181,6 +183,9 @@ BEGIN
             (SELECT 1 FROM automation_boxes b WHERE b.room_id=f AND b.id=r.scope_id AND b.farm_link_id::text=h->>'scope'))) LIMIT 1;
         IF NOT FOUND OR h->>'value' NOT IN (bind.on_value,bind.off_value) THEN CONTINUE; END IF;
         demand_target:=encode(sha256(convert_to(concat_ws(':',bind.public_id,bind.zigbee_ieee_address,bind.command_property),'UTF8')),'hex');
+        IF merge_since IS NOT NULL AND EXISTS (SELECT 1 FROM automation_control_demands prior WHERE prior.user_id=owner_id
+                AND prior.target_key=demand_target AND prior.source_type='manual' AND
+                (prior.requested_at>=merge_since OR (prior.id=(h->>'id')::uuid AND prior.status='released'))) THEN CONTINUE; END IF;
         fingerprint:=encode(sha256(convert_to(concat_ws(':',bind.id,bind.scope_type,bind.scope_id,bind.role,demand_target,bind.on_value,bind.off_value),'UTF8')),'hex');
         INSERT INTO automation_control_demands(id,user_id,resource_id,target_key,binding_fingerprint,source_type,source_id,source_key,
             source_name,revision,priority,value_json,kind,status,requested_at,created_at,confirmed_at,expires_at,interrupted,duration_seconds)

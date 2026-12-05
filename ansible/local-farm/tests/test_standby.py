@@ -34,7 +34,7 @@ class StandbyTest(unittest.TestCase):
         self.blocked=stack.enter_context(patch.object(standby,"blocked",return_value=False))
         stack.enter_context(patch.object(standby,"prepare_book",return_value={"v":1}))
         stack.enter_context(patch.object(standby,"restore_book",return_value=120))
-        stack.enter_context(patch.object(standby,"local_sql",return_value=""))
+        self.sql=stack.enter_context(patch.object(standby,"local_sql",return_value=""))
 
     def test_internet_loss_leaves_home_in_charge(self):
         self.remote.side_effect=URLError("disconnected")
@@ -45,6 +45,27 @@ class StandbyTest(unittest.TestCase):
         with self.assertRaises(URLError): standby.watch(self.job,self.state,9100)
         self.assertEqual(self.job["stage"],"local")
         self.assertNotIn("route/fenced",self.trace)
+
+    def test_second_outage_restores_local_lights_and_holds_water_until_history(self):
+        for stage in ("cloud","returning","reconcile"):
+            with self.subTest(stage=stage):
+                self.trace.clear()
+                job=dict(self.job,stage=stage,cloudSeen=100,recoveryContact=115,since=115)
+                self.remote.side_effect=URLError("offline")
+                self.sql.return_value="8"
+                standby.watch(job,self.state,180)
+                self.assertEqual(job["stage"],"island-start")
+                standby.watch(job,self.state,186)
+                self.assertEqual(self.trace[-3:],["mqtt/False","route/local","island"])
+                self.assertIn("standby_water_ready=false",self.sql.call_args.args[1])
+                standby.watch(job,self.state,192)
+                self.assertEqual(job["stage"],"island")
+                self.remote.side_effect=lambda j,a: {"phase":{"probe":"cloud","close":"closed","home":"local"}[a],"epoch":1,"runtime":{"v":1}}
+                online=dict(self.state,sync=200)
+                standby.watch(job,online,200)
+                self.assertEqual(job["stage"],"reconcile")
+                standby.watch(job,online,205)
+                self.assertEqual(job["stage"],"local")
 
     def test_autonomy_makes_no_cloud_requests(self):
         for state in (dict(self.state,mode="autonomous"),dict(self.state,autonomy=True)):

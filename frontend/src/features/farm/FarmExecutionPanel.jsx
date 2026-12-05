@@ -15,6 +15,7 @@ const executors = {
   local: 'Фермой управляет домашний сервер',
   cloud: 'Фермой временно управляет облако',
   waiting: 'Передача управления · ожидаем подтверждение',
+  local_waiting_history: 'Домашний сервер управляет оборудованием. Полив ждёт сверки с облаком.',
 };
 
 const connections = {
@@ -77,6 +78,8 @@ export default function FarmExecutionPanel({ farmId }) {
     finally { setBusy(false); }
   };
   const connection = statusError ? 'unknown' : state?.connection;
+  const connectionText=!state?.local && state?.standby && connection==='offline'
+    ? 'Домашнее приложение недоступно' : connections[connection] || connections.unknown;
   const date = state?.lastContact && new Intl.DateTimeFormat(getIntlLocale(), {
     year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
     second: '2-digit', timeZone: getUiTimeZone(),
@@ -84,7 +87,7 @@ export default function FarmExecutionPanel({ farmId }) {
   return <section className="farm-execution">
     <header><Server size={20} aria-hidden="true"/><strong>{t('Где работает ферма')}</strong>{state && <span>{t(state.mode === 'autonomous' ? 'Ферма переведена в автономный режим' : modes[state.mode])}</span>}</header>
     {(state?.linked || statusError) && <div className="farm-execution__connection">
-      <strong className={connection === 'online' ? 'status-ok' : undefined}>{t(connections[connection] || connections.unknown)}</strong>
+      <strong className={connection === 'online' ? 'status-ok' : undefined}>{t(connectionText)}</strong>
       {state?.standby && <strong>{t(executors[state.standby.executor] || executors.waiting)}</strong>}
       {state?.standby?.lastContact && state.standby.executor !== 'local' && <span>{t('Контакт со службой координатора')} · <time dateTime={state.standby.lastContact}>
         {new Date(state.standby.lastContact).toLocaleTimeString(getIntlLocale(), {timeZone:getUiTimeZone()})}</time></span>}

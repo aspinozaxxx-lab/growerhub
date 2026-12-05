@@ -1,4 +1,6 @@
 {
+  "Домашний сервер управляет оборудованием. Полив ждёт сверки с облаком.": "The home server is controlling equipment. Watering is waiting for the cloud history.",
+  "Домашнее приложение недоступно": "The home application is offline",
   "Обновление будет доступно после возврата управления домой.": "Update after control returns to the home server.",
   "Фермой управляет домашний сервер": "The home server is controlling the farm",
   "Фермой временно управляет облако": "The cloud is temporarily controlling the farm",

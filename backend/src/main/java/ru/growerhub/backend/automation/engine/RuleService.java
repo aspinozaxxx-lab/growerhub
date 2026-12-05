@@ -190,7 +190,7 @@ public class RuleService {
         for (var row : rules.findByUserIdOrderByUpdatedAtDesc(ownerId)) {
             if (!row.enabled) continue;
             var d = definition(row.definitionJson);
-            if (!execution.mayRunScope(d.scopeType(), d.scopeId())) continue;
+            if (!execution.mayRunRule(d.scopeType(), d.scopeId())) continue;
             var runtime = (ObjectNode) read(row.runtimeJson);
             try {
                 var preview = preview(row.id, d, user, s);
@@ -224,7 +224,7 @@ public class RuleService {
         var user = principal(ownerId); if (user == null) return null; lock(user);
         for (var run : runs.findByUserIdAndStatusIn(ownerId, List.of("waiting", "dispatching"))) {
             var d = definition(run.definitionJson);
-            if (!execution.mayRunScope(d.scopeType(), d.scopeId())) continue;
+            if (!execution.mayRunRule(d.scopeType(), d.scopeId())) continue;
             if ("dispatching".equals(run.status)) {
                 if (run.leasedUntil == null || !run.leasedUntil.isAfter(now())) {
                     if (waitingWater(d, run)) resumeWatering(run, user);
@@ -267,7 +267,7 @@ public class RuleService {
     public JsonNode execute(Step step) {
         lock(step.user()); var run = lease(step); var rule = rules.findById(run.ruleId).orElseThrow(RuleService::conflict);
         var scope = definition(run.definitionJson);
-        if (!execution.mayRunScope(scope.scopeType(), scope.scopeId())) throw conflict();
+        if (!execution.mayRunRule(scope.scopeType(), scope.scopeId())) throw conflict();
         if (!rule.enabled || rule.revision != run.revision || !run.bindingFingerprint.equals(fingerprint(definition(run.definitionJson), step.user()))) throw conflict();
         var action = definition(run.definitionJson).actions().get(run.stepIndex);
         if ("notify".equals(action.get("type").asText())) {
