@@ -10,7 +10,14 @@ public final class FarmExecutionData {
     public record Change(UUID id, String mode, Instant requestedAt, Instant applyAfter) {}
     public record Status(int farmId, boolean local, boolean observation, String authority, String mode,
                          long revision, Instant lastContact, List<Change> pending, List<Change> applying, boolean linked, List<String> localOnlyBoards,
-                         String connection, String homeUrl) {}
+                         String connection, String homeUrl, StandbyStatus standby) {}
+    public record StandbyStatus(String executor, Instant lastContact) {}
+    public record StandbyRequest(UUID generation, long revision, long epoch, String action, ObjectNode runtime) {}
+    public record StandbyReceipt(long epoch, String phase, int leaseSeconds, ObjectNode runtime) {}
+    public record WaterIntent(String route,String ieee,String property,String on,String off,int channel,
+            java.time.LocalDateTime start,java.time.LocalDateTime phaseStart,String source,String mode,int seconds,
+            Integer duration,Integer maximum,boolean pulse,Integer pulseRun,Integer pulsePause,String key,int pending,List<Integer> boxIds) {}
+    public record WaterBoundary(Instant since,String route,long revision) {}
     public record Plan(UUID id, String mode, long expectedRevision, Instant applyAfter) {}
     public record Snapshot(java.nio.file.Path file, String checksum) {}
     public record Pairing(int farmId, UUID generation, String token) {}

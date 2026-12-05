@@ -186,6 +186,15 @@ public class ZigbeeFacade {
     }
 
     @Transactional(readOnly = true)
+    public String wateringRoute(Integer id) {
+        return coordinatorRepository.findByIdAndArchivedAtIsNull(id).map(ZigbeeCoordinatorEntity::getBaseTopic).orElseThrow();
+    }
+    @Transactional(readOnly=true)
+    public ru.growerhub.backend.zigbee.contract.ZigbeeWateringData.State directWateringState(
+            ru.growerhub.backend.zigbee.contract.ZigbeeWateringData.Target target,String on,String off) {
+        return wateringService.directState(target,on,off);
+    }
+    @Transactional(readOnly=true)
     public boolean isSimulatedCoordinator(Integer id) { return wateringService.simulated(id); }
 
     @Transactional(readOnly = true)
@@ -311,7 +320,7 @@ public class ZigbeeFacade {
                     coordinator.getBaseTopic(), ru.growerhub.backend.zigbee.contract.ZigbeeMqttMessageType.DEVICE_STATE,
                     coordinator.getBaseTopic() + "/" + friendlyName, friendlyName, friendlyName,
                     toJson(payload), payload, entry.getKey());
-            recordDeviceState(device, message, readings);
+            recordDeviceState(device, message, readings,true);
         }
         insertHistoryBatch(readings);
     }
@@ -1520,7 +1529,7 @@ public class ZigbeeFacade {
             device.setAvailability(availability);
         var message = new ZigbeeMqttSnapshotMessage(ZigbeeMqttMessageType.DEVICE_STATE, null, null, device.getFriendlyName(),
                 reading.state().toString(), objectMapper.convertValue(reading.state(), Map.class), reading.observedAt());
-        recordDeviceState(device, message, null);
+        recordDeviceState(device, message, null,false);
     }
 
     private void handleDeviceState(CoordinatorContext context, ZigbeeMqttSnapshotMessage message) {
@@ -1533,12 +1542,12 @@ public class ZigbeeFacade {
                 message.friendlyName(),
                 message.receivedAt()
         );
-        recordDeviceState(device, message, null);
+        recordDeviceState(device, message, null,true);
         markFirstDeviceSeen(context, message.receivedAt());
     }
 
     private void recordDeviceState(ZigbeeDeviceSnapshotEntity device, ZigbeeMqttSnapshotMessage message,
-            List<ZigbeeDevicePropertyReadingEntity> batch) {
+            List<ZigbeeDevicePropertyReadingEntity> batch,boolean direct) {
         String previousStateJson = device.getLiveStateJson();
         device.setStateJson(message.rawPayload());
         device.setLastStateAt(message.receivedAt());
@@ -1553,8 +1562,13 @@ public class ZigbeeFacade {
                 if (!entry.getValue().isValueNode() || entry.getValue().isNull()) return;
                 var saved = properties.path(entry.getKey());
                 if (saved.hasNonNull("at") && saved.get("at").asText().compareTo(message.receivedAt().toString()) > 0) return;
-                properties.putObject(entry.getKey()).set("value", entry.getValue());
-                ((com.fasterxml.jackson.databind.node.ObjectNode) properties.get(entry.getKey())).put("at", message.receivedAt().toString());
+                var updated=properties.withObjectProperty(entry.getKey());
+                updated.set("value",entry.getValue());
+                updated.put("at",message.receivedAt().toString());
+                if (direct) {
+                    updated.set("directValue",entry.getValue());
+                    updated.put("directAt",message.receivedAt().toString());
+                }
             });
             device.setLivePropertiesJson(properties.toString());
         }

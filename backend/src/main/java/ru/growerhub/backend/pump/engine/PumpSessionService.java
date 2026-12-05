@@ -80,6 +80,7 @@ public class PumpSessionService {
     private final ZigbeeWateringSettings zigbeeSettings;
     private final ru.growerhub.backend.common.config.pump.WaterMeterSettings meterSettings;
     private final java.time.Clock clock;
+    private final ru.growerhub.backend.automation.AutomationFacade automation;
 
     public PumpSessionService(
             PumpRepository pumpRepository,
@@ -98,8 +99,10 @@ public class PumpSessionService {
             @Lazy ZigbeeFacade zigbeeFacade,
             ZigbeeWateringSettings zigbeeSettings,
             ru.growerhub.backend.common.config.pump.WaterMeterSettings meterSettings,
-            java.time.Clock clock
+            java.time.Clock clock,
+            @Lazy ru.growerhub.backend.automation.AutomationFacade automation
     ) {
+        this.automation=automation;
         this.pumpRepository = pumpRepository;
         this.bindingRepository = bindingRepository;
         this.sessionRepository = sessionRepository;
@@ -137,9 +140,12 @@ public class PumpSessionService {
         if (request.pumpId() != null) throw new DomainException("bad_request", "Укажите одного исполнителя полива");
         var executor = zigbeeFacade.resolveWateringExecutor(request.zigbeeTarget(), user, true);
         if (!executor.capability().ready()) throw new DomainException("bad_request", executor.capability().reason());
+        var boundary=automation.waterBoundary(zigbeeFacade.wateringRoute(request.zigbeeTarget().coordinatorId()));
         ResolvedStart resolved = resolveStart(request);
         PumpSessionData.View repeated = repeatedExecution(request, executor.target().key(), nowUtc());
         if (repeated != null) return repeated;
+        if (boundary!=null && !confirmedIdle(boundary,null,executor.target(),executor.onValue(),executor.offValue()))
+            throw awaitingDevice();
         if (resolved.pulseEnabled() && !executor.capability().pulse() || !PumpSessionData.MODE_TIMED.equals(resolved.mode())) {
             throw new DomainException("bad_request", "Для этого клапана доступен только полив по времени без импульсов");
         }
@@ -232,6 +238,8 @@ public class PumpSessionService {
         pumpRepository.lockAllByDeviceId(pump.getDeviceId());
         PumpSessionData.View repeated = repeatedExecution(request, "native:" + pump.getId(), nowUtc());
         if (repeated != null) return repeated;
+        var boundary=automation.waterBoundary("gh/dev/"+device.deviceId());
+        if (boundary!=null && !confirmedIdle(boundary,device.deviceId(),null,null,null)) throw awaitingDevice();
         validateDeviceReady(device, pump, requireOnline);
         ResolvedStart resolved = resolveStart(request);
         validateTargets(resolved.mode(), resolved.boxes());
@@ -247,7 +255,7 @@ public class PumpSessionService {
         int commandDurationS = currentRunDurationS(session);
         boolean published = false;
         try {
-            commandGateway.publishStart(device.deviceId(), correlationId, now, commandDurationS);
+            publishStart(session,correlationId,now,commandDurationS);
             published = true;
             session.setLastCommandAt(now);
             sessionRepository.saveAndFlush(session);
@@ -489,6 +497,20 @@ public class PumpSessionService {
         LocalDateTime now = requestedNow != null ? requestedNow : nowUtc();
         if (session.getActiveDeviceKey() == null) {
             return toView(session, now);
+        }
+        var target=zigbeeTarget(session);
+        String route=target==null ? "gh/dev/"+session.getDeviceKey() : zigbeeFacade.wateringRoute(target.coordinatorId());
+        var boundary=automation.waterBoundary(route);
+        if ("handover".equals(session.getPhase())) {
+            if (boundary!=null && confirmedIdle(boundary,session.getDeviceKey(),target,session.getZigbeeOnValue(),session.getZigbeeOffValue())) {
+                // Apparatnyj tajmer ogranichivaet dozu, no tolko zhivoj OFF zavershaet cikl.
+                int pending=java.util.Objects.requireNonNullElse(session.handoverPendingS,0);
+                long elapsed=Math.max(0,java.time.Duration.between(session.getPhaseStartedAt(),now).toSeconds());
+                session.setActiveDurationS(session.getActiveDurationS()+(int)Math.min(pending,elapsed));
+                session.handoverPendingS=0;
+                finish(session,now);
+            }
+            return toView(session,now);
         }
         PumpSessionData.LeakProbe resolvedProbe = resolveProbe(session, probe);
         if (session.isZigbee() && observeZigbeeRun(session, resolvedProbe, now)) return toView(session, now);
@@ -982,6 +1004,23 @@ public class PumpSessionService {
         updateDeviceManualState(session, 0, now, "completed");
     }
 
+    private static DomainException awaitingDevice() {
+        return new DomainException("conflict","Ожидаем свежее подтверждение остановки от устройства");
+    }
+    private boolean confirmedIdle(ru.growerhub.backend.automation.contract.FarmExecutionData.WaterBoundary boundary,
+            String serial,ZigbeeWateringData.Target target,String on,String off) {
+        var since=LocalDateTime.ofInstant(boundary.since(),java.time.ZoneOffset.UTC);
+        if (target!=null) {
+            var report=zigbeeFacade.directWateringState(target,on,off);
+            return report.online() && Boolean.FALSE.equals(report.running()) && report.observedAt()!=null && report.observedAt().isAfter(since);
+        }
+        var report=deviceFacade.directPumpReport(serial);
+        var device=deviceFacade.getFirmwareStatus(serial);
+        return device!=null && device.online() && report!=null && report.receivedAt().isAfter(since) && !report.receivedAt().isAfter(nowUtc())
+                && !report.receivedAt().isBefore(nowUtc().minusSeconds(zigbeeSettings.stateFreshnessSeconds()))
+                && boundary.route().equals(report.route()) && Long.valueOf(boundary.revision()).equals(report.revision()) && "off".equals(report.status());
+    }
+
     private PumpSessionData.LeakProbe resolveProbe(
             PumpWateringSessionEntity session,
             PumpSessionData.LeakProbe probe
@@ -1415,6 +1454,19 @@ public class PumpSessionService {
     }
 
     private void publishStart(PumpWateringSessionEntity session, String correlationId, LocalDateTime now, int durationS) {
+        var target=zigbeeTarget(session);
+        String route=target==null ? "gh/dev/"+session.getDeviceKey() : zigbeeFacade.wateringRoute(target.coordinatorId());
+        var boundary=automation.waterBoundary(route);
+        if (boundary!=null && !confirmedIdle(boundary,session.getDeviceKey(),target,session.getZigbeeOnValue(),session.getZigbeeOffValue())) throw awaitingDevice();
+        if (automation.needsWaterReceipt(route)) {
+            var boxes=boxRepository.findAllBySession_IdOrderById(session.getId()).stream().map(PumpWateringSessionBoxEntity::getBoxId)
+                    .filter(java.util.Objects::nonNull).toList();
+            automation.recordWaterIntent(new ru.growerhub.backend.automation.contract.FarmExecutionData.WaterIntent(
+                    route,session.getZigbeeIeeeAddress(),session.getZigbeeProperty(),session.getZigbeeOnValue(),session.getZigbeeOffValue(),
+                    session.getChannel(),session.getStartedAt(),now,session.getSource(),session.getMode(),session.getActiveDurationS(),
+                    session.getPlannedDurationS(),session.getMaxActiveDurationS(),session.isPulseEnabled(),session.getPulseRunS(),
+                    session.getPulsePauseS(),session.getExecutionKey(),durationS,boxes));
+        }
         if (session.isZigbee()) {
             zigbeeFacade.startWatering(zigbeeTarget(session), durationS, new AuthenticatedUser(session.getUserId(), "user"));
         } else commandGateway.publishStart(session.getDeviceKey(), correlationId, now, durationS);

@@ -1,0 +1,14 @@
+[Unit]
+Description=GrowerHub farm executor monitor
+After=docker.service network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/growerhub-local
+ExecStart=/usr/bin/python3 /opt/growerhub-local/standby.py
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

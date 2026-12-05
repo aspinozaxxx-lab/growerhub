@@ -37,6 +37,11 @@ public class DeviceStateLastEntity {
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
 
+    public LocalDateTime directPumpAt;
+    public String directPumpStatus;
+    public String directBrokerRoute;
+    public Long directPolicyRevision;
+
     protected DeviceStateLastEntity() {
     }
 

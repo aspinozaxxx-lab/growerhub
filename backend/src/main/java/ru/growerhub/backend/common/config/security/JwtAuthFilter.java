@@ -38,7 +38,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     );
 
     private static final Pattern FARM_POST = Pattern.compile(
-            "/api/(?:farm-pair/redeem|farm-node/[1-9][0-9]*/(?:report|grant|claim|settings|begin|enroll))");
+            "/api/(?:farm-pair/redeem|farm-node/[1-9][0-9]*/(?:report|grant|claim|settings|begin|enroll|standby))");
     private static final Pattern FARM_GET = Pattern.compile(
             "/api/farm-node/[1-9][0-9]*/(?:release/(?:latest[.]json|[0-9a-f]{64}[.]tgz)|snapshot/(?:observation|handover))");
 

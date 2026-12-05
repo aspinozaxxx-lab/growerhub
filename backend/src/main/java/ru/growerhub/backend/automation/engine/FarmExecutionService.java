@@ -28,6 +28,11 @@ public class FarmExecutionService {
     public boolean recentContact(FarmExecutionEntity farm) {
         return farm.lastContact != null && !farm.lastContact.isBefore(clock.instant().minus(loginLinkFreshness));
     }
+    @org.springframework.beans.factory.annotation.Value("${deployment.local.standby-lease}")
+    private java.time.Duration standbyLease;
+    public void localHeartbeat() {
+        if (local.enabled() && !local.observeOnly() && !paused()) farms.heartbeat(clock.instant());
+    }
     private final SecureRandom random = new SecureRandom();
 
     public FarmExecutionService(FarmExecutionRepository farms, FarmExecutionTargetRepository targets,
@@ -75,16 +80,99 @@ public class FarmExecutionService {
     public FarmExecutionEntity homeRoute(String topic) {
         if (local.enabled()) return null;
         return targets.findById(topic).flatMap(t -> farms.findById(t.farmId))
-                .filter(f -> !"cloud".equals(f.authority)).orElse(null);
+                .filter(f -> !"cloud".equals(f.authority) && !leased(f)).orElse(null);
+    }
+    public boolean leased(FarmExecutionEntity f) {
+        return !local.enabled() && "local".equals(f.authority) && "reliability".equals(f.mode)
+                && "cloud".equals(f.standbyPhase) && f.standbyUntil != null && clock.instant().isBefore(f.standbyUntil);
+    }
+    private StandbyStatus standbyStatus(FarmExecutionEntity f) {
+        if (!"reliability".equals(f.mode) || !"local".equals(f.authority)) return null;
+        if (local.enabled()) {
+            var gate=localGate(f);
+            if (gate==null) return null;
+            return new StandbyStatus("local".equals(gate) && "island".equals(f.standbyPhase) ? "local_waiting_history" : gate, null);
+        }
+        if (f.standbyPhase==null) return null;
+        String executor=leased(f) ? "cloud" : "local".equals(f.standbyPhase) ? "local" : "waiting";
+        return new StandbyStatus(executor, f.standbyContact);
+    }
+    private String localGate(FarmExecutionEntity f) {
+        if (!local.enabled() || f.nodeToken==null || !"local".equals(f.authority)) return null;
+        var path=maintenanceBarrier.resolveSibling("standby-"+f.farmId+".json");
+        try {
+            var data=java.nio.file.Files.readString(path);
+            if (data.length()>1024) return "waiting";
+            var gate=gateReader.readTree(data);
+            if (!f.generation.toString().equals(gate.path("generation").asText())) return "waiting";
+            return switch (gate.path("owner").asText()) {
+                case "local" -> "local";
+                case "cloud" -> "cloud";
+                default -> "waiting";
+            };
+        } catch (java.nio.file.NoSuchFileException e) {
+            return f.standbyPhase==null ? null : "waiting";
+        } catch (java.io.IOException | RuntimeException e) { return "waiting"; }
+    }
+    private static final com.fasterxml.jackson.databind.ObjectMapper gateReader=new com.fasterxml.jackson.databind.ObjectMapper();
+
+    public StandbyReceipt standby(int id,String token,StandbyRequest request) {
+        if (request==null || request.generation()==null || request.epoch()<1 || request.epoch()==Long.MAX_VALUE)
+            throw conflict("Проверьте подтверждение службы координатора");
+        var f=settingsCloud(id,token,request.generation());
+        if (f.revision!=request.revision() || (!"probe".equals(request.action()) && request.epoch()<f.standbyEpoch))
+            throw conflict("Поколение или режим фермы изменились");
+        Instant now=clock.instant();
+        com.fasterxml.jackson.databind.node.ObjectNode outgoing=null;
+        switch (Objects.toString(request.action(),"")) {
+            case "probe" -> { return new StandbyReceipt(f.standbyEpoch,f.standbyPhase,0,null); }
+            case "resume" -> {
+                if (!"cloud".equals(f.standbyPhase) || leased(f) || request.epoch()!=f.standbyEpoch+1)
+                    throw conflict("Подтвердите новый срок резервного управления");
+                f.standbyEpoch=request.epoch(); f.standbySince=now; f.standbyUntil=now.plus(standbyLease);
+            }
+            case "assume" -> {
+                if (request.epoch()>f.standbyEpoch) {
+                    if (leased(f)) throw conflict("Предыдущее право управления ещё действует");
+                    if (request.runtime()!=null) request.runtime().remove("localMergeSince");
+                    if (request.runtime()!=null && !farms.acceptRuntime(id, request.runtime().toString()))
+                        throw conflict("Журнал выполнения ещё не принят");
+                    f.standbyWaterReady=request.runtime()!=null;
+                    f.standbyEpoch=request.epoch(); f.standbySince=now; f.standbyPhase="cloud";
+                } else if (!"cloud".equals(f.standbyPhase) || !leased(f)) {
+                    throw conflict("Для повторной передачи нужен новый номер");
+                }
+                f.standbyUntil=now.plus(standbyLease);
+            }
+            case "renew" -> {
+                if (request.epoch()!=f.standbyEpoch || !leased(f)) throw conflict("Право управления истекло");
+                f.standbyUntil=now.plus(standbyLease);
+            }
+            case "close", "home" -> {
+                if (request.epoch()==f.standbyEpoch && "local".equals(f.standbyPhase) && !"home".equals(request.action()))
+                    throw conflict("Домашний сервер уже принял управление");
+                if ("home".equals(request.action()) && leased(f))
+                    throw conflict("Сначала отзовите облачное управление");
+                f.standbyEpoch=request.epoch(); f.standbyUntil=null;
+                f.standbyPhase="home".equals(request.action()) ? "local" : "closed";
+                if ("close".equals(request.action())) {
+                    try { outgoing=(com.fasterxml.jackson.databind.node.ObjectNode) gateReader.readTree(farms.standbyRuntime(id)); }
+                    catch (java.io.IOException e) { throw conflict("Не удалось прочитать журнал резервного исполнителя"); }
+                }
+            }
+            default -> throw conflict("Неизвестный этап передачи управления");
+        }
+        f.standbyContact=now;
+        return new StandbyReceipt(f.standbyEpoch,f.standbyPhase,leased(f) ? Math.toIntExact(standbyLease.toSeconds()) : 0,outgoing);
     }
     private Status view(FarmExecutionEntity f) {
         return new Status(f.farmId,local.enabled(),local.observeOnly(),f.authority,f.mode,f.revision,f.lastContact,pending(f),applying(f),f.linkHash!=null,local.enabled() ? localOnlyBoards(f.farmId) : List.of(),
-                connection(f), f.linkHash == null || f.homeOrigin == null ? null : f.homeOrigin+"/app/");
+                connection(f), f.linkHash == null || f.homeOrigin == null ? null : f.homeOrigin+"/app/",standbyStatus(f));
     }
     public Status status(int id, AuthenticatedUser user) {
         own(id, user, false);
         return farms.findById(id).map(this::view).orElseGet(() -> new Status(id,local.enabled(),local.observeOnly(),
-                local.enabled() ? "unassigned" : "cloud", local.enabled() ? "observation" : "cloud",0,null,List.of(),List.of(),false,List.of(),"unlinked",null));
+                local.enabled() ? "unassigned" : "cloud", local.enabled() ? "observation" : "cloud",0,null,List.of(),List.of(),false,List.of(),"unlinked",null,null));
     }
     public Status plan(int id, AuthenticatedUser user, Plan request) {
         own(id, user, true);
@@ -100,7 +188,7 @@ public class FarmExecutionService {
         }
         if (f.revision != request.expectedRevision()) throw conflict("Настройки уже изменились. Обновите страницу");
         if (local.observeOnly()) throw conflict("Эта установка пока работает в режиме наблюдения");
-        if (local.enabled() && !"local".equals(f.authority)) throw conflict("Сначала передайте управление локальному серверу");
+        if (local.enabled() && !canExecute(f)) throw conflict("Сначала передайте управление локальному серверу");
         if (local.enabled() && "cloud".equals(request.mode())) throw conflict("Возврат всей фермы в облако подтверждается на сайте");
         if (local.enabled() && f.nodeToken==null && "reliability".equals(request.mode())) throw conflict("Для обмена нужен привязанный облачный аккаунт");
         if (!changes.findByFarmIdAndGenerationAndStatusOrderByRequestedAtDesc(id,f.generation,"applying").isEmpty())
@@ -141,6 +229,7 @@ public class FarmExecutionService {
             if (route.farmId != null && route.farmId != id) throw conflict("Координатор или Grovika уже переданы другой ферме");
             route.topicBase = topic; route.farmId = id; targets.save(route);
         }
+        f.standbyPhase=null; f.standbyEpoch=0; f.standbyUntil=null; f.standbyContact=null; f.standbySince=null;
         f.generation = UUID.randomUUID(); f.linkHash = digest(token); f.lastContact = null; f.homeOrigin = null;
         f.checkpoint=null; f.settingsBase=null; f.settingsConflicts=null;
         f.pairingCodeHash=null; f.pairingCodeUntil=null;
@@ -386,12 +475,18 @@ public class FarmExecutionService {
     public Policy localPolicy(int id) {
         if (!local.enabled() || local.observeOnly()) return null;
         var f=farms.lock(id).orElseThrow();
-        if (!"local".equals(f.authority)) return null;
+        if (!canExecute(f) || "island".equals(f.standbyPhase)) return null;
         var inFlight=changes.findByFarmIdAndGenerationAndStatusOrderByRequestedAtDesc(id,f.generation,"applying");
         var candidates=inFlight.isEmpty() ? pendingRows(f) : inFlight;
         var c=candidates.stream().filter(a -> a.baseRevision==f.revision && !a.applyAfter.isAfter(clock.instant()) &&
                 Set.of("autonomous","reliability").contains(a.mode)).findFirst().orElse(null);
         if (c==null) return null;
+        if ("autonomous".equals(c.mode) && localGate(f)!=null) {
+            var disabled=maintenanceBarrier.getParent().resolveSibling("requests").resolve("standby-disabled-"+id);
+            try { java.nio.file.Files.writeString(disabled,f.generation.toString(),java.nio.file.StandardOpenOption.CREATE,
+                    java.nio.file.StandardOpenOption.TRUNCATE_EXISTING,java.nio.file.StandardOpenOption.SYNC); }
+            catch (java.io.IOException e) { throw conflict("Служба координатора ещё не подтвердила автономный режим"); }
+        }
         c.status="applying";
         var devices=targets.findByFarmId(id).stream().filter(t -> !t.localOnly || "autonomous".equals(c.mode))
                 .map(t -> t.topicBase).filter(t -> t.startsWith("gh/dev/"))
@@ -433,15 +528,63 @@ public class FarmExecutionService {
         f.mode="cloud"; f.revision++; f.acceptedChange=request.change();
         return view(f);
     }
+    public boolean mayRunRule(String scope,Integer id) {
+        return mayRunScope(scope,id,true);
+    }
     public boolean mayRunScope(String scope, Integer id) {
+        return mayRunScope(scope,id,false);
+    }
+    private boolean mayRunScope(String scope,Integer id,boolean rule) {
         if (!local.enabled() && !farms.existsByAuthorityNot("cloud")) return true;
-        if (id == null) return false;
-        if ("ROOM".equals(scope)) return mayRun(id);
-        if ("BOX".equals(scope)) return boxes.findById(id).map(b -> mayRun(b.getRoomId())).orElse(false);
-        return false;
+        if (id==null || local.observeOnly() || paused()) return false;
+        Integer farmId=switch(scope) {
+            case "ROOM" -> id;
+            case "BOX" -> boxes.findById(id).map(b -> b.getRoomId()).orElse(null);
+            default -> null;
+        };
+        return farmId!=null && farms.findById(farmId).map(f -> canExecute(f)
+                && (!rule || f.standbySince==null || !"reliability".equals(f.mode) || f.standbyWaterReady)).orElse(!local.enabled());
     }
     private boolean canExecute(FarmExecutionEntity f) {
-        return (local.enabled() ? "local" : "cloud").equals(f.authority);
+        if (local.enabled()) {
+            String gate=localGate(f);
+            return "local".equals(f.authority) && (gate==null || "local".equals(gate));
+        }
+        return "cloud".equals(f.authority) || leased(f);
+    }
+    public boolean requiresWaterIntent(String route) {
+        return targets.findById(route).flatMap(t->farms.findById(t.farmId)).map(f ->
+                "local".equals(f.authority) && "reliability".equals(f.mode) && f.standbyPhase!=null).orElse(false);
+    }
+    public void waterIntent(WaterIntent intent,com.fasterxml.jackson.databind.ObjectMapper json) {
+        var f=targets.findById(intent.route()).flatMap(t->farms.findById(t.farmId)).orElse(null);
+        if (f==null || !"local".equals(f.authority) || !"reliability".equals(f.mode) || f.standbyPhase==null) return;
+        var payload=(com.fasterxml.jackson.databind.node.ObjectNode)json.valueToTree(intent);
+        payload.remove("boxIds");
+        var zones=payload.putArray("zones");
+        for (int box : intent.boxIds()) {
+            boxes.findById(box).filter(b->b.getRoomId().equals(f.farmId) && b.getFarmLinkId()!=null).ifPresent(b -> {
+                zones.add(b.getFarmLinkId().toString());
+                if (intent.key()!=null && intent.key().startsWith("watering:"+box+":")) payload.put("keyZone",b.getFarmLinkId().toString());
+            });
+        }
+        payload.put("phase","handover");
+        String channel=intent.ieee()==null ? String.valueOf(intent.channel()) : intent.ieee()+"/"+intent.property();
+        farms.saveWaterIntent(f.farmId,f.generation,intent.route(),channel,intent.start(),payload.toString());
+    }
+    public Instant latestTransfer(int farm) {
+        return farms.findById(farm).filter(f -> "reliability".equals(f.mode)).map(f -> f.standbySince).orElse(null);
+    }
+    public WaterBoundary waterBoundary(String topic) {
+        var farm=farms.lockTarget(topic).orElse(null);
+        if (farm==null) return null;
+        if (!canExecute(farm) || paused() || local.observeOnly()) throw conflict("Канал полива находится у другого исполнителя");
+        if (farm.standbySince==null || !"reliability".equals(farm.mode)) return null;
+        if (!farm.standbyWaterReady) throw conflict("Для нового полива ожидается журнал последнего исполнителя");
+        return new WaterBoundary(farm.standbySince,local.enabled() ? "local" : "cloud",farm.revision);
+    }
+    public boolean handles(String topic) {
+        return !paused() && !local.observeOnly() && farms.lockTarget(topic).map(this::canExecute).orElse(!local.enabled());
     }
     public void publish(String topic, Runnable action) {
         publish(topic,null,action);

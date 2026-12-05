@@ -96,6 +96,10 @@ public class FarmExecutionController {
     public Receipt grant(@PathVariable int farm,@RequestHeader(value="X-Farm-Link",required=false) String link,@RequestBody Transition receipt) {
         return automation.grantFarm(farm,link,receipt);
     }
+    @PostMapping("/api/farm-node/{farm}/standby")
+    public StandbyReceipt standby(@PathVariable int farm,@RequestHeader("X-Farm-Link") String link,@RequestBody StandbyRequest request) {
+        return automation.standby(farm,link,request);
+    }
     @PostMapping("/api/farm-node/{farm}/claim")
     public Receipt claim(@PathVariable int farm,@RequestHeader(value="X-Farm-Link",required=false) String link,@RequestBody Transition change) {
         return automation.claimRemoteChange(farm,link,change);

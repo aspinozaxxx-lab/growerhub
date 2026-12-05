@@ -85,12 +85,43 @@ class PumpSessionIntegrationTest extends IntegrationTestBase {
 
     @SpyBean
     private DeviceShadowStore shadowStore;
+    @SpyBean
+    private ru.growerhub.backend.automation.AutomationFacade automation;
 
     @BeforeEach
     void setUp() {
         reset(commandGateway);
         when(commandGateway.getAck(any())).thenReturn(null);
         clearDatabase();
+    }
+
+    @Test
+    void inheritedWaterWaitsForDirectOffThenAllowsANewCycle() {
+        var f=fixture("standby",true);
+        var first=start(f,PumpSessionData.MODE_TIMED,12,null,false,null,null,60,List.of());
+        var now=LocalDateTime.now(ZoneOffset.UTC);
+        var since=now.minusSeconds(6).toInstant(ZoneOffset.UTC);
+        var route="gh/dev/"+f.device().getDeviceId();
+        var boundary=new ru.growerhub.backend.automation.contract.FarmExecutionData.WaterBoundary(since,"cloud",9);
+        org.mockito.Mockito.doReturn(boundary).when(automation).waterBoundary(route);
+        jdbcTemplate.update("update pump_watering_sessions set phase='handover',phase_started_at=?,handover_pending_s=12 where id=?",now.minusSeconds(12),first.id());
+        reset(commandGateway);
+        jdbcTemplate.update("merge into device_state_last(device_id,state_json,updated_at,direct_pump_at,direct_pump_status,direct_broker_route,direct_policy_revision) key(device_id) values(?,?,?,?,?,?,?)",
+                f.device().getDeviceId(),"{}",now,now.minusSeconds(7),"off","cloud",9);
+        assertEquals("handover",advance(first,1,true,false,List.of()).phase());
+        jdbcTemplate.update("update device_state_last set direct_pump_at=?,direct_pump_status='on' where device_id=?",now,f.device().getDeviceId());
+        assertEquals("handover",advance(first,1,true,true,List.of()).phase());
+        assertThrows(DomainException.class,()->start(f,PumpSessionData.MODE_TIMED,5,null,false,null,null,60,List.of()));
+        jdbcTemplate.update("update device_state_last set direct_pump_status='off',direct_broker_route='local' where device_id=?",f.device().getDeviceId());
+        assertEquals("handover",advance(first,1,true,false,List.of()).phase());
+        jdbcTemplate.update("update device_state_last set direct_broker_route='cloud' where device_id=?",f.device().getDeviceId());
+        var done=pumpFacade.advanceSession(first.id(),new PumpSessionData.LeakProbe(true,false,List.of()),now.plusSeconds(1));
+        assertEquals(PumpSessionData.PHASE_COMPLETED,done.phase());
+        assertEquals(12,done.activeDurationS());
+        verify(commandGateway,org.mockito.Mockito.never()).publishStart(any(),any(),any(),any());
+        var next=start(f,PumpSessionData.MODE_TIMED,5,null,false,null,null,60,List.of());
+        assertEquals(PumpSessionData.PHASE_RUNNING,next.phase());
+        verify(commandGateway,times(1)).publishStart(any(),any(),any(),any());
     }
 
     @Test

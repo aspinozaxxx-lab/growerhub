@@ -23,6 +23,45 @@ import ru.growerhub.backend.common.contract.DomainException;
 
 class FarmFallbackStopTest {
     @Test
+    void reserveNeedsWitnessAndRejectsLateGrantsAndOfflineStarts(@TempDir Path temp) throws Exception {
+        var farms=mock(FarmExecutionRepository.class);
+        var clock=mock(Clock.class);
+        var now=java.time.Instant.parse("2026-01-03T08:30:00Z");
+        when(clock.instant()).thenReturn(now);
+        var farm=new FarmExecutionEntity();
+        farm.farmId=7; farm.generation=UUID.randomUUID(); farm.mode="reliability"; farm.authority="local"; farm.revision=3;
+        var link="r".repeat(43);
+        farm.linkHash=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(link.getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
+        when(farms.lock(7)).thenReturn(Optional.of(farm));
+        when(farms.lockTarget("gh/dev/board")).thenReturn(Optional.of(farm));
+        when(farms.standbyRuntime(7)).thenReturn("{}");
+        var service=new FarmExecutionService(farms,null,null,null,null,new LocalFarmSettings(false,false),clock,temp.resolve("barrier"));
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"standbyLease",java.time.Duration.ofSeconds(30));
+        var send=mock(Runnable.class);
+        assertThrows(DomainException.class,()->service.publish("gh/dev/board",send));
+        var take=new ru.growerhub.backend.automation.contract.FarmExecutionData.StandbyRequest(farm.generation,3,5,"assume",null);
+        assertThrows(DomainException.class,()->service.standby(7,"x".repeat(43),take));
+        service.standby(7,link,take);
+        service.publish("gh/dev/board",send);
+        assertThrows(DomainException.class,()->service.waterBoundary("gh/dev/board"));
+        when(clock.instant()).thenReturn(now.plusSeconds(30));
+        assertThrows(DomainException.class,()->service.publish("gh/dev/board",send));
+        assertThrows(DomainException.class,()->service.standby(7,link,take));
+        var close=new ru.growerhub.backend.automation.contract.FarmExecutionData.StandbyRequest(farm.generation,3,5,"close",null);
+        service.standby(7,link,close);
+        assertThrows(DomainException.class,()->service.standby(7,link,take));
+        var book=new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode().put("v",1);
+        when(farms.acceptRuntime(7,book.toString())).thenReturn(true);
+        var next=new ru.growerhub.backend.automation.contract.FarmExecutionData.StandbyRequest(farm.generation,3,6,"assume",book);
+        service.standby(7,link,next);
+        assertThat(service.waterBoundary("gh/dev/board").route()).isEqualTo("cloud");
+        farm.mode="autonomous";
+        assertThrows(DomainException.class,()->service.standby(7,link,next));
+        assertThrows(DomainException.class,()->service.publish("gh/dev/board",send));
+        verify(send,times(1)).run();
+    }
+
+    @Test
     void commissionedBoardKeepsItsLocalRouteUntilCloudAndHardwareConfirm(@TempDir Path temp) {
         String board="GROVIKA_123ABC", topic="gh/dev/"+board;
         var farms=mock(FarmExecutionRepository.class);

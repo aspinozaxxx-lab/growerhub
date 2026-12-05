@@ -92,6 +92,19 @@ public class ZigbeeWateringService {
                 && !"offline".equalsIgnoreCase(device.getAvailability()), running, observedAt);
     }
 
+    public ZigbeeWateringData.State directState(ZigbeeWateringData.Target target,String on,String off) {
+        var current=state(target,on,off);
+        var prop=json(device(target,false).getLivePropertiesJson()).path(target.property());
+        if (!current.online() || !prop.hasNonNull("directAt") || !prop.hasNonNull("directValue"))
+            return new ZigbeeWateringData.State(false,null,null);
+        var at=LocalDateTime.parse(prop.get("directAt").asText());
+        var now=LocalDateTime.now(clock);
+        String value=prop.get("directValue").asText();
+        Boolean running=Objects.equals(value,on) ? Boolean.TRUE : Objects.equals(value,off) ? Boolean.FALSE : null;
+        return new ZigbeeWateringData.State(!at.isAfter(now) && !at.isBefore(now.minusSeconds(settings.stateFreshnessSeconds())),
+                Boolean.FALSE.equals(running) && !Boolean.FALSE.equals(current.running()) ? null : running,at);
+    }
+
     public void start(ZigbeeWateringData.Target target, int durationSeconds, AuthenticatedUser user) {
         var executor = resolve(target, user, true);
         if (!executor.capability().ready()) throw new DomainException("bad_request", executor.capability().reason());

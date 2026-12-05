@@ -20,6 +20,8 @@ import java.time.LocalDateTime;
 public class PumpWateringSessionEntity {
     @Column(name = "execution_key", length = 200, unique = true)
     private String executionKey;
+    @Column(name="handover_pending_s")
+    public Integer handoverPendingS;
 
     public String getExecutionKey() { return executionKey; }
     public void setExecutionKey(String value) { executionKey = value; }

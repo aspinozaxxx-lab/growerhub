@@ -434,6 +434,10 @@ public class AutomationFacade {
         return true;
     }
     @Transactional
+    public FarmExecutionData.StandbyReceipt standby(int id,String token,FarmExecutionData.StandbyRequest request) {
+        return execution.standby(id,token,request);
+    }
+    @Transactional
     public FarmExecutionData.Receipt claimRemoteChange(int id,String token,FarmExecutionData.Transition change) {
         return execution.claimRemote(id,token,change);
     }
@@ -483,7 +487,8 @@ public class AutomationFacade {
     public void receiveFarmSettings(FarmExecutionData.NodeWork node,FarmExecutionData.SettingsExchange sent,FarmExecutionData.SettingsReceipt receipt) {
         var owner=new AuthenticatedUser(requireRoom(node.farmId()).getUserId(),"user");
         lockControlOwner(owner.id());
-        farmConfiguration.received(execution.settingsLocal(node.farmId(),node.generation()),owner,sent,receipt);
+        var farm=execution.settingsLocal(node.farmId(),node.generation());
+        if (farmConfiguration.received(farm,owner,sent,receipt)) farm.standbySync=clock.instant();
     }
 
     public List<FarmExecutionData.PairingCoordinator> pairingCoordinators(AuthenticatedUser user) {
@@ -573,6 +578,8 @@ public class AutomationFacade {
             throw new DomainException("bad_request","Некорректная порция показаний");
         var farm = execution.settingsCloud(id,token,payload.generation());
         var owner = requireRoom(id).getUserId();
+        if (execution.leased(farm)) return new FarmExecutionData.ObservationReceipt(farm.generation,
+                homeAuth.farmOwner(owner,farm.generation), farm.revision, List.of(), List.of());
         var routes = execution.registeredRoutes(id);
         var latest = LocalDateTime.ofInstant(clock.instant().plus(readingClockTolerance), ZoneOffset.UTC);
         for (var reading : payload.readings()) {
@@ -653,6 +660,18 @@ public class AutomationFacade {
                 throw new DomainException("conflict","Обновите реквизиты этого координатора, подключите облачный коннектор и дождитесь свежих данных");
         }
         return execution.recover(id,user,request);
+    }
+    @Transactional
+    public boolean needsWaterReceipt(String route) {
+        return execution.requiresWaterIntent(route);
+    }
+    @Transactional(propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public void recordWaterIntent(FarmExecutionData.WaterIntent intent) {
+        execution.waterIntent(intent,objectMapper);
+    }
+    @Transactional
+    public FarmExecutionData.WaterBoundary waterBoundary(String topic) {
+        return execution.waterBoundary(topic);
     }
     @Transactional
     public void publishPumpStop(String device,Runnable publish) {
@@ -2274,6 +2293,7 @@ public class AutomationFacade {
         List<AutomationBoxEntity> boxes = boxRepository.findAllByOrderByNameAscIdAsc().stream()
                 .filter(box -> executableRooms.contains(box.getRoomId())).toList();
         evaluateZones(rooms, boxes, buildCatalog(), nowUtc());
+        execution.localHeartbeat();
     }
 
     public void evaluateDemoOwner(Integer ownerId) {
@@ -2315,9 +2335,9 @@ public class AutomationFacade {
                 .filter(probe -> probe != null && (probe.zigbeeTarget() != null
                         ? !zigbeeFacade.isSimulatedCoordinator(probe.zigbeeTarget().coordinatorId())
                         : !deviceFacade.isSimulatedDevice(probe.deviceKey()))).toList();
-        if (probes.isEmpty()) {
-            return;
-        }
+        probes=probes.stream().filter(p -> execution.handles(p.zigbeeTarget()==null ? "gh/dev/"+p.deviceKey()
+                : zigbeeFacade.wateringRoute(p.zigbeeTarget().coordinatorId()))).toList();
+        if (probes.isEmpty()) return;
         advanceWatering(probes, buildCatalog(), now);
     }
 
@@ -3028,6 +3048,8 @@ public class AutomationFacade {
         markState(state, !plan.enabled() ? "disabled" : plan.observeOnly() ? "observing" : plan.status(),
                 String.join(" · ", plan.reasons()), false, now);
         if (!plan.due()) return;
+        var cut=execution.latestTransfer(box.getRoomId());
+        if (cut!=null && plan.plannedAt()!=null && !plan.plannedAt().toInstant(ZoneOffset.UTC).isAfter(cut)) return;
         Map<String, Object> cfg = new LinkedHashMap<>(configMap(config, AutomationData.SCENARIO_WATERING));
         cfg.put("execution_key", plan.executionKey());
         var binding = resource(AutomationData.SCOPE_BOX, box.getId(), AutomationData.ROLE_WATER_PUMP);

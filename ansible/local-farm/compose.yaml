@@ -84,7 +84,7 @@ services:
     restart: unless-stopped
     command: ["mosquitto", "-c", "/mosquitto/config/mosquitto.conf"]
     ports:
-      - "${LOCAL_LAN_IP:?}:8883:8883"
+      - "${LOCAL_MQTT_BIND_IP:-${LOCAL_LAN_IP:?}}:${LOCAL_MQTT_BIND_PORT:-8883}:8883"
     volumes:
       - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - ./broker/access:/config/access:ro

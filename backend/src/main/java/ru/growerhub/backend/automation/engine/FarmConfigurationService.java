@@ -215,13 +215,14 @@ public class FarmConfigurationService {
         if (!issues.equals(f.settingsConflicts)) f.settingsConflicts=issues;
         return new SettingsReceipt(f.generation,result.local(),result.agreed(),result.conflicts());
     }
-    public void received(FarmExecutionEntity f,AuthenticatedUser owner,SettingsExchange sent,SettingsReceipt receipt) {
-        if (!f.generation.equals(receipt.generation()) || !read(f.settingsBase).equals(sent.base())) return;
+    public boolean received(FarmExecutionEntity f,AuthenticatedUser owner,SettingsExchange sent,SettingsReceipt receipt) {
+        if (!f.generation.equals(receipt.generation()) || !read(f.settingsBase).equals(sent.base())) return false;
         var current=snapshot(f.farmId,owner,sent.current().has("slots"));
-        if (!current.equals(sent.current())) return;
+        if (!current.equals(sent.current())) return false;
         applyVersion(f.farmId,owner,current,receipt.changes());
         f.settingsBase=receipt.baseline().toString();
         f.settingsConflicts=receipt.conflicts().toString();
+        return true;
     }
     public ObjectNode conflicts(FarmExecutionEntity f) { return read(f.settingsConflicts); }
     public ObjectNode resolve(FarmExecutionEntity f,AuthenticatedUser owner,Resolution request,boolean local) {

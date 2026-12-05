@@ -11,6 +11,13 @@ import './FarmExecutionPanel.css';
 const modes = { cloud: 'Облако', reliability: 'Повышение надёжности', autonomous: 'Автономная работа',
   observation: 'Наблюдение', handover: 'Передача управления' };
 
+const executors = {
+  local: 'Фермой управляет домашний сервер',
+  cloud: 'Фермой временно управляет облако',
+  waiting: 'Передача управления · ожидаем подтверждение',
+  local_waiting_history: 'Домашний сервер управляет оборудованием. Полив ждёт сверки с облаком.',
+};
+
 const connections = {
   online: 'Связь с облаком установлена', offline: 'Связь с облаком потеряна',
   waiting: 'Ожидаем первый контакт', paused: 'Обмен с облаком приостановлен',
@@ -71,6 +78,8 @@ export default function FarmExecutionPanel({ farmId }) {
     finally { setBusy(false); }
   };
   const connection = statusError ? 'unknown' : state?.connection;
+  const connectionText=!state?.local && state?.standby && connection==='offline'
+    ? 'Домашнее приложение недоступно' : connections[connection] || connections.unknown;
   const date = state?.lastContact && new Intl.DateTimeFormat(getIntlLocale(), {
     year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
     second: '2-digit', timeZone: getUiTimeZone(),
@@ -78,7 +87,10 @@ export default function FarmExecutionPanel({ farmId }) {
   return <section className="farm-execution">
     <header><Server size={20} aria-hidden="true"/><strong>{t('Где работает ферма')}</strong>{state && <span>{t(state.mode === 'autonomous' ? 'Ферма переведена в автономный режим' : modes[state.mode])}</span>}</header>
     {(state?.linked || statusError) && <div className="farm-execution__connection">
-      <strong className={connection === 'online' ? 'status-ok' : undefined}>{t(connections[connection] || connections.unknown)}</strong>
+      <strong className={connection === 'online' ? 'status-ok' : undefined}>{t(connectionText)}</strong>
+      {state?.standby && <strong>{t(executors[state.standby.executor] || executors.waiting)}</strong>}
+      {state?.standby?.lastContact && state.standby.executor !== 'local' && <span>{t('Контакт со службой координатора')} · <time dateTime={state.standby.lastContact}>
+        {new Date(state.standby.lastContact).toLocaleTimeString(getIntlLocale(), {timeZone:getUiTimeZone()})}</time></span>}
       {date && <span>{t('Последний контакт')} · <time dateTime={state.lastContact}>{date}</time></span>}
       {!state?.local && state?.homeUrl && <a href={state.homeUrl} target="_blank" rel="noopener noreferrer">
         {t('Открыть домашний GrowerHub')} <ExternalLink size={15} aria-hidden="true"/></a>}

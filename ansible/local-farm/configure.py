@@ -24,9 +24,10 @@ def install_services(directory):
         for suffix in ("service","path"):
             unit=service+"."+suffix
             shutil.copyfile(directory/unit,Path("/etc/systemd/system")/unit)
+    shutil.copyfile(directory/"growerhub-local-standby.service",Path("/etc/systemd/system/growerhub-local-standby.service"))
     subprocess.run(["systemctl","daemon-reload"],check=True,timeout=30)
     subprocess.run(["systemctl","enable","--now","growerhub-local-update.path","growerhub-local-profiles.path",
-                    "growerhub-local-transfer.path"],check=True,timeout=40)
+                    "growerhub-local-transfer.path","growerhub-local-standby.service"],check=True,timeout=40)
 
 
 def main():

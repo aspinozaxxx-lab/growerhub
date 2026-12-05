@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026-12-06
+- V rezhime povyshenija nadezhnosti koordinator peredaet oblaku ogranichennoe pravo na upravlenie. Cikl poliva sohranjaet kljuch i zhdet podtverzhdenija OFF pri smene ispolnitelja.
+
 ## 2026-10-05
 - Shop: dobavlen servernyj katalog, gostevye zakazy i konsultacii, snimok cen, idempotentnost i ogranichenie chastoty.
 - Shop: PVZ SDEK vvodyatsya vruchnuyu; API dostavki i oplata ne podklyucheny.
