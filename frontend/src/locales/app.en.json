@@ -1,4 +1,9 @@
 {
+  "Обновление будет доступно после возврата управления домой.": "Update after control returns to the home server.",
+  "Фермой управляет домашний сервер": "The home server is controlling the farm",
+  "Фермой временно управляет облако": "The cloud is temporarily controlling the farm",
+  "Передача управления · ожидаем подтверждение": "Transferring control · waiting for confirmation",
+  "Контакт со службой координатора": "Last coordinator service contact",
   "В сети через домашний сервер": "Online via home server",
   "Координатор вне сети": "Coordinator offline",
   "Нет связи с домашним сервером": "Home server disconnected",

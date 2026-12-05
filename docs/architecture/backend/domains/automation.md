@@ -62,6 +62,8 @@
 - `controlOwnersDue`, `reconcileControls`, `claimControlCommand`, `executeControlCommand`, `finishControlCommand`, `maintainControls` — арбитр, устойчивая публикация и ограниченная очистка.
 - `setManualZigbeeProperty`, `setLegacyManualZigbeeProperty` — общий ручной путь пользовательского и административного адаптеров.
 
+- Временное право исполнения от службы координатора, сверка журнала и граница допуска нового полива по ADR-014.
+
 ## Публичные контракты
 
 - `AutomationData`, `RuleData`, `ControlData`

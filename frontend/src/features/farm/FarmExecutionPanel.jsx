@@ -11,6 +11,12 @@ import './FarmExecutionPanel.css';
 const modes = { cloud: 'Облако', reliability: 'Повышение надёжности', autonomous: 'Автономная работа',
   observation: 'Наблюдение', handover: 'Передача управления' };
 
+const executors = {
+  local: 'Фермой управляет домашний сервер',
+  cloud: 'Фермой временно управляет облако',
+  waiting: 'Передача управления · ожидаем подтверждение',
+};
+
 const connections = {
   online: 'Связь с облаком установлена', offline: 'Связь с облаком потеряна',
   waiting: 'Ожидаем первый контакт', paused: 'Обмен с облаком приостановлен',
@@ -79,6 +85,9 @@ export default function FarmExecutionPanel({ farmId }) {
     <header><Server size={20} aria-hidden="true"/><strong>{t('Где работает ферма')}</strong>{state && <span>{t(state.mode === 'autonomous' ? 'Ферма переведена в автономный режим' : modes[state.mode])}</span>}</header>
     {(state?.linked || statusError) && <div className="farm-execution__connection">
       <strong className={connection === 'online' ? 'status-ok' : undefined}>{t(connections[connection] || connections.unknown)}</strong>
+      {state?.standby && <strong>{t(executors[state.standby.executor] || executors.waiting)}</strong>}
+      {state?.standby?.lastContact && state.standby.executor !== 'local' && <span>{t('Контакт со службой координатора')} · <time dateTime={state.standby.lastContact}>
+        {new Date(state.standby.lastContact).toLocaleTimeString(getIntlLocale(), {timeZone:getUiTimeZone()})}</time></span>}
       {date && <span>{t('Последний контакт')} · <time dateTime={state.lastContact}>{date}</time></span>}
       {!state?.local && state?.homeUrl && <a href={state.homeUrl} target="_blank" rel="noopener noreferrer">
         {t('Открыть домашний GrowerHub')} <ExternalLink size={15} aria-hidden="true"/></a>}

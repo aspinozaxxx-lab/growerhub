@@ -4,7 +4,7 @@ slug: "local-growerhub-when-the-internet-goes-offline"
 title: "GrowerHub at home. Two ways to keep a farm running offline"
 summary: "See what happens when the internet goes down, where your routines run, and how to update the application on your home server."
 created_at: "2026-11-30"
-updated_at: "2026-12-05"
+updated_at: "2026-12-06"
 cluster: "mini-ferma-i-neskolko-boksov"
 product_cta: false
 tags: ["offline operation", "home server", "Zigbee2MQTT", "Grovika"]
@@ -58,7 +58,7 @@ A routine that turns a light on at 08:00 uses the home server’s clock. If it r
 
 ## Recover from a home server failure
 
-In reliability mode, Grovika tries local MQTT first. With a suitable profile and working internet, it can reach the cloud if the local server stays unavailable. You can see its status and stop the pump on this fallback connection. Starting another watering session requires restoring the farm's control path.
+In reliability mode, the service beside the coordinator can give the cloud temporary control. Lighting and ventilation can continue. New watering requires an execution history and a fresh off report from the pump. The home application synchronizes settings before taking control again. See [how cloud backup works](/en/articles/cloud-backup-when-the-home-application-stops/).
 
 In autonomous mode, recovery is a deliberate owner action. Disconnect the old server from the equipment. Return Grovika to the cloud from the board's own page, reconnect the coordinator's cloud connector and confirm recovery on the website. The separate [Grovika recovery guide](/en/articles/connect-grovika-locally-and-return-to-cloud/) covers the board step by step.
 

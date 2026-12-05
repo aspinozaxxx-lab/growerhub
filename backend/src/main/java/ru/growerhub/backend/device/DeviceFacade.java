@@ -433,6 +433,20 @@ public class DeviceFacade {
     public void handleState(String deviceId, DeviceShadowState state, LocalDateTime now) {
         if (isSimulatedDevice(deviceId)) throw new DomainException("forbidden", "MQTT ne menjaet demo");
         ingestState(deviceId, state, now);
+        if (state!=null && state.pump()!=null && "reliability".equals(state.brokerMode())
+                && java.util.Set.of("local","cloud").contains(java.util.Objects.toString(state.brokerRoute(),""))) {
+            deviceStateLastRepository.findByDeviceId(deviceId).ifPresent(row -> {
+                row.directPumpAt=now; row.directPumpStatus="off".equalsIgnoreCase(state.pump().status()) ? "off"
+                        : "on".equalsIgnoreCase(state.pump().status()) ? "on" : null;
+                row.directBrokerRoute=state.brokerRoute(); row.directPolicyRevision=state.brokerPolicyRevision();
+            });
+        }
+    }
+
+    @Transactional(readOnly=true)
+    public DeviceShadowState.PumpReport directPumpReport(String deviceId) {
+        return deviceStateLastRepository.findByDeviceId(deviceId).filter(row -> row.directPumpAt!=null)
+                .map(row -> new DeviceShadowState.PumpReport(row.directPumpAt,row.directPumpStatus,row.directBrokerRoute,row.directPolicyRevision)).orElse(null);
     }
 
     private void ingestState(String deviceId, DeviceShadowState state, LocalDateTime now) {

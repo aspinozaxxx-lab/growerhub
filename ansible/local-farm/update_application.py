@@ -217,6 +217,8 @@ def restore(journal):
 def install(m):
     current=load(STATE/"status.json",{})
     if current.get("installedId")==m["id"]: return
+    if any(load(path,{}).get("owner")!="local" for path in STATE.glob("standby-*.json")):
+        raise ValueError("standby")
     if not current.get("downloaded"): raise ValueError("download_first")
     candidate=unpack(m)
     before=db_name(); cfg=config()
@@ -245,7 +247,22 @@ def install(m):
     finish(journal)
 
 
+def update_standby_program():
+    import zipfile
+    candidate=config().get("LOCAL_APP_JAR")
+    if not candidate or not Path(candidate).is_relative_to(RELEASES) or not Path(candidate).parent.joinpath("verified").is_file(): return
+    with zipfile.ZipFile(candidate) as jar:
+        name="BOOT-INF/classes/local-farm/standby.py"
+        if name not in jar.namelist(): return
+        if jar.getinfo(name).file_size>131072: raise ValueError("archive")
+        program=jar.read(name)
+    target=ROOT/"standby.py"
+    if not target.is_file() or target.read_bytes()!=program:
+        atomic(target,program,0o644)
+        subprocess.run(["systemctl","try-restart","growerhub-local-standby.service"],check=True,timeout=25)
+
 def finish(journal):
+    update_standby_program()
     status(installedId=journal["id"],installedVersion=journal["version"],installedSequence=journal["sequence"],stage="installed",error=None)
     (STATE/"paused").unlink(missing_ok=True)
     JOURNAL.unlink(missing_ok=True)
@@ -293,7 +310,7 @@ def main():
             elif action!="download": raise ValueError("action")
         except InterruptedError as e: status(stage="cancelled",error=str(e))
         except Exception as e:
-            code=str(e) if str(e) in {"watering","old_release","checksum","changed","size","health","space","download_first"} else "update_failed"
+            code=str(e) if str(e) in {"watering","standby","old_release","checksum","changed","size","health","space","download_first"} else "update_failed"
             status(stage="failed",error=code)
         finally:
             request.unlink(missing_ok=True); (QUEUE/"cancel").unlink(missing_ok=True)

@@ -90,6 +90,8 @@ public record DeviceShadowState(
     ) {
     }
 
+    public record PumpReport(LocalDateTime receivedAt,String status,String route,Long revision) {}
+
     public record RelayState(
             @JsonProperty("status") String status
     ) {

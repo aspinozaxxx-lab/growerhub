@@ -14,6 +14,14 @@ public class FarmExecutionEntity {
     public String linkHash;
     public Instant lastContact;
     public String homeOrigin;
+    public long standbyEpoch;
+    public String standbyPhase;
+    public Instant standbySince;
+    public Instant standbyUntil;
+    public Instant standbyContact;
+    public Instant standbyHeartbeat;
+    public Instant standbySync;
+    public boolean standbyWaterReady;
     public UUID acceptedChange;
     public String nodeToken;
     public boolean reportDue;

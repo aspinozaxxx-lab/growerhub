@@ -74,10 +74,11 @@ describe('FarmZonesSettings', () => {
     const home = 'https://192.168.1.20:8443/app/';
     farmExecutionRequest.mockResolvedValueOnce({
       mode: 'reliability', authority: 'local', linked: true, pending: [], connection: 'offline',
-      lastContact: contact, homeUrl: home,
+      lastContact: contact, homeUrl: home, standby: { executor: 'cloud', lastContact: contact },
     });
     render(<FarmZonesSettings />);
     expect(await screen.findByText('Связь с облаком потеряна')).toBeVisible();
+    expect(screen.getByText('Фермой временно управляет облако')).toBeVisible();
     const link = screen.getByRole('link', { name: 'Открыть домашний GrowerHub' });
     expect(link).toHaveAttribute('href', home);
     expect(link.closest('section').querySelector('time')).toHaveAttribute('datetime', contact);

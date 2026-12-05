@@ -12,6 +12,8 @@
     "article_update": "Обновление статьи"
   },
   "entries": [
+    {"id":"farm-cloud-standby","published_at":"2026-12-06","kind":"feature","article_id":"rezervnoe-upravlenie-fermoy-pri-otkaze-servera"},
+    {"id":"home-executor-recovery-guide","published_at":"2026-12-06","kind":"article_update","article_id":"lokalnyy-growerhub-bez-interneta","text":"Добавили в руководство порядок автоматического возврата домой после временного управления из облака."},
     {"id":"home-farm-equipment-sync","published_at":"2026-12-05","kind":"feature","article_id":"upravlenie-fermoy-iz-oblaka-i-doma"},
     {"id":"home-farm-cloud-device-control","published_at":"2026-12-05","kind":"fix","text":"В режиме повышения надёжности кнопки Zigbee на сайте передают команду домашнему исполнителю. Если домашний сервер не подтвердил запрос, сайт сообщает об этом."},
     {"id":"home-farm-offline-guide-update","published_at":"2026-12-05","kind":"article_update","article_id":"lokalnyy-growerhub-bez-interneta","text":"В руководстве по автономной ферме уточнили, какие настройки передаются между сайтом и домашним сервером."},

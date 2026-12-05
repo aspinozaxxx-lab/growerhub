@@ -12,6 +12,8 @@
     "article_update": "Guide update"
   },
   "entries": [
+    {"id":"farm-cloud-standby","published_at":"2026-12-06","kind":"feature","article_id":"rezervnoe-upravlenie-fermoy-pri-otkaze-servera"},
+    {"id":"home-executor-recovery-guide","published_at":"2026-12-06","kind":"article_update","article_id":"lokalnyy-growerhub-bez-interneta","text":"The home server guide now explains how control returns after a temporary cloud handover."},
     {"id":"home-farm-equipment-sync","published_at":"2026-12-05","kind":"feature","article_id":"upravlenie-fermoy-iz-oblaka-i-doma"},
     {"id":"home-farm-cloud-device-control","published_at":"2026-12-05","kind":"fix","text":"Zigbee device controls on the website now reach the home executor in reliability mode. The site reports when the home server cannot confirm a request."},
     {"id":"home-farm-offline-guide-update","published_at":"2026-12-05","kind":"article_update","article_id":"lokalnyy-growerhub-bez-interneta","text":"Updated the offline guide with the settings that can be exchanged with the website."},
