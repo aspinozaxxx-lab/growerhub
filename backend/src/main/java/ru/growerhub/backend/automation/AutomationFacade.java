@@ -716,6 +716,8 @@ public class AutomationFacade {
         var owner=lockHandoffOwner(node.farmId());
         var f=execution.lockHomeHandoff(node);
         var work=execution.homeHandoffWork(f,change);
+        if (!farmConfiguration.agreedForHandoff(f,owner))
+            throw new DomainException("conflict","Ожидаем сверку настроек фермы");
         var routes=execution.registeredRoutes(node.farmId());
         handoffFarm(node.farmId(),owner,routes);
         if ("cloud".equals(work.route())) {

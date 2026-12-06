@@ -109,6 +109,16 @@ class StandbyTest(unittest.TestCase):
             self.assertEqual(self.job["stage"],"local")
             self.remote.assert_not_called()
 
+    def test_updater_distinguishes_parked_cloud_from_temporary_takeover(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder=Path(directory)
+            (folder/"standby-8.json").write_text('{"owner":"cloud"}')
+            with patch.object(standby.app,"STATE",folder), patch.object(standby.app,"sql",side_effect=["t","f","f"]):
+                with self.assertRaisesRegex(ValueError,"standby"):
+                    standby.app.require_idle_transfer("test")
+            with patch.object(standby.app,"STATE",folder), patch.object(standby.app,"sql",side_effect=["t","f","t"]):
+                standby.app.require_idle_transfer("test")
+
     def test_autonomy_makes_no_cloud_requests(self):
         for state in (dict(self.state,mode="autonomous"),dict(self.state,autonomy=True)):
             standby.watch(self.job,state,9000)

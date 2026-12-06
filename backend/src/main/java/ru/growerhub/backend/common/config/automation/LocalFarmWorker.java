@@ -165,12 +165,14 @@ public class LocalFarmWorker {
 
     private void managedHandoff(NodeWork node,Change change) throws Exception {
         farms.beginHomeHandoff(node,change);
+        boolean toCloud="cloud".equals(change.mode());
+        if (toCloud && !syncSettings(node,true)) return;
         var grant=handoff(node,change,"claim",null);
         if (grant.status().revision()>node.revision()) {
             farms.confirmHomeHandoff(node,change,grant.status());
             return;
         }
-        if (!syncSettings(node,true)) return;
+        if (!toCloud && !syncSettings(node,true)) return;
         var current=farms.prepareHomeHandoff(node,change,grant.runtime());
         if (current.route()==null) return;
         if ("local".equals(current.route())) handoff(node,change,"route",null);

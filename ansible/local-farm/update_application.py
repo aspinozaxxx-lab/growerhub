@@ -227,17 +227,24 @@ def unfinished_watering(database):
     ));""")=="t"
 
 
+def require_idle_transfer(database):
+    managed=sql(database,"SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='farm_execution' AND column_name='handoff_id');")=="t"
+    if managed and sql(database,"SELECT EXISTS (SELECT 1 FROM farm_execution WHERE handoff_id IS NOT NULL OR (standby_phase IS NOT NULL AND standby_phase NOT IN ('local','parked')));")=="t":
+        raise ValueError("standby")
+    for path in STATE.glob("standby-*.json"):
+        owner=load(path,{}).get("owner")
+        if owner=="local": continue
+        match=re.fullmatch(r"standby-([1-9][0-9]*)\.json",path.name)
+        if not (managed and owner=="cloud" and match and sql(database,f"""SELECT EXISTS (SELECT 1 FROM farm_execution
+            WHERE farm_id={int(match[1])} AND mode='cloud' AND authority='cloud' AND standby_phase='parked');""")=="t"):
+            raise ValueError("standby")
+
+
 def install(m):
     current=load(STATE/"status.json",{})
     if current.get("installedId")==m["id"]: return
-    if any(load(path,{}).get("owner")=="fenced" for path in STATE.glob("standby-*.json")):
-        raise ValueError("standby")
     before=db_name()
-    if sql(before,"SELECT to_regclass('farm_execution') IS NOT NULL AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='farm_execution' AND column_name='handoff_id');")=="t":
-        if sql(before,"SELECT count(*) FROM farm_execution WHERE handoff_id IS NOT NULL OR (standby_phase IS NOT NULL AND standby_phase NOT IN ('local','parked'));")!="0":
-            raise ValueError("standby")
-    elif any(load(path,{}).get("owner")!="local" for path in STATE.glob("standby-*.json")):
-        raise ValueError("standby")
+    require_idle_transfer(before)
     if not current.get("downloaded"): raise ValueError("download_first")
     candidate=unpack(m)
     cfg=config()
@@ -254,6 +261,7 @@ def install(m):
     status(stage="installing",error=None)
     try:
         compose("stop","-t","25","backend")
+        require_idle_transfer(before)
         if unfinished_watering(before): raise RuntimeError("watering")
         sql("postgres",f'CREATE DATABASE "{database}" TEMPLATE "{before}";',timeout=180)
         select_runtime({"LOCAL_APP_JAR":str(candidate/"app.jar"),"LOCAL_WEB_DIR":str(candidate/"web"),"LOCAL_DATABASE_NAME":database})
