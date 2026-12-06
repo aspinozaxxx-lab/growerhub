@@ -2,6 +2,9 @@
 
 public interface MqttPublisher {
     void publishCmd(String deviceId, Object cmd);
+    default void publishBrokerPolicy(String deviceId,String mode,long revision,String correlation) {
+        throw new UnsupportedOperationException();
+    }
     default void publishEnrollment(String deviceId, java.util.Map<String,Object> profile) {
         throw new UnsupportedOperationException("broker enrollment is unavailable");
     }

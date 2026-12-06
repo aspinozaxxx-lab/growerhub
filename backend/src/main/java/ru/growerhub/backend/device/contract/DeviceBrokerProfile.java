@@ -7,6 +7,6 @@ public record DeviceBrokerProfile(int v, @JsonProperty("device_id") String devic
     @Override public String toString() { return "DeviceBrokerProfile[device="+deviceId+", mode="+mode+"]"; }
     public interface Sender {
         void enroll(String deviceId, Map<String,Object> profile);
-        void policy(String deviceId, Map<String,Object> policy);
+        void policy(String deviceId,String mode,long revision,String correlation);
     }
 }

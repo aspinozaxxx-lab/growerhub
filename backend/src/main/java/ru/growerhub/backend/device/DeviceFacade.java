@@ -233,11 +233,11 @@ public class DeviceFacade {
         return device != null && userId.equals(device.getUserId());
     }
 
-    @Transactional(readOnly=true)
+    @Transactional
     public void sendBrokerPolicy(String deviceId,ru.growerhub.backend.common.contract.AuthenticatedUser owner,String mode,long revision,String correlation) {
         if (owner==null || !canUserAccessDevice(deviceId,owner.id())) throw new DomainException("not_found","Устройство не найдено");
         requirePhysicalTarget(deviceId);
-        profileSender.policy(deviceId,java.util.Map.of("type","broker.policy","mode",mode,"revision",revision,"correlation_id",correlation));
+        profileSender.policy(deviceId,mode,revision,correlation);
     }
 
     @Transactional
