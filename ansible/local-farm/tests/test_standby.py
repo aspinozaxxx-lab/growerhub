@@ -1,4 +1,6 @@
 import sys
+import subprocess
+import tempfile
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
@@ -32,12 +34,13 @@ class StandbyTest(unittest.TestCase):
         stack.enter_context(patch.object(standby,"ready_proxy",return_value=True))
         stack.enter_context(patch.object(standby.app,"config",return_value={"LOCAL_LAN_IP":"192.168.1.1"}))
         self.blocked=stack.enter_context(patch.object(standby,"blocked",return_value=False))
-        stack.enter_context(patch.object(standby,"prepare_book",return_value={"v":1}))
+        self.book=stack.enter_context(patch.object(standby,"prepare_book",return_value={"v":1}))
         stack.enter_context(patch.object(standby,"restore_book",return_value=120))
         self.sql=stack.enter_context(patch.object(standby,"local_sql",return_value=""))
 
     def test_internet_loss_leaves_home_in_charge(self):
         self.remote.side_effect=URLError("disconnected")
+        self.job["nextIngressCheck"]=10000
         standby.watch(self.job,self.state,9000)
         self.remote.assert_not_called()
         self.assertEqual(self.job["stage"],"local")
@@ -66,6 +69,29 @@ class StandbyTest(unittest.TestCase):
                 self.assertEqual(job["stage"],"reconcile")
                 standby.watch(job,online,205)
                 self.assertEqual(job["stage"],"local")
+
+    def test_native_ingress_survives_address_assignment_after_boot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            units=Path(directory)
+            path=units / standby.SOCKET
+            path.write_text("[Socket]\nListenStream=192.168.1.1:8883\n")
+            closed=units/"closed"
+            with patch.object(standby,"UNITS",units), patch.object(standby,"NATIVE_CLOSED",closed), \
+                    patch.object(standby,"unit") as unit, \
+                    patch.object(standby.app,"atomic",side_effect=lambda p,data,mode:p.write_bytes(data)):
+                standby.install_proxy("192.168.1.1")
+                self.assertIn("FreeBind=yes",path.read_text())
+                self.assertEqual([x.args for x in unit.call_args_list],[("daemon-reload",),("start",standby.SOCKET)])
+                closed.touch()
+                unit.reset_mock()
+                standby.install_proxy("192.168.1.1")
+                unit.assert_not_called()
+
+    def test_unavailable_runtime_allows_zigbee_with_water_held(self):
+        self.book.side_effect=subprocess.TimeoutExpired("psql",5)
+        standby.watch(self.job,dict(self.state,good=False),100)
+        self.assertEqual(self.job["stage"],"cloud")
+        self.assertEqual(self.remote.call_args.args[1:],("assume",None))
 
     def test_autonomy_makes_no_cloud_requests(self):
         for state in (dict(self.state,mode="autonomous"),dict(self.state,autonomy=True)):
