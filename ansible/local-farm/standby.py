@@ -1,4 +1,4 @@
-"""Передача управления при отказе домашнего приложения GrowerHub."""
+"""Peredacha upravleniya pri otkaze domashnego prilozheniya GrowerHub."""
 import base64
 import fcntl
 import ipaddress
@@ -21,6 +21,7 @@ LEDGER = ROOT / "updates/standby.json"
 GATE = ROOT / "broker/authority/owner.json"
 NATIVE_CLOSED = ROOT / "updates/native-standby-closed"
 PROVISION = ROOT / "updates/native-ingress-install.json"
+UNITS = Path("/etc/systemd/system")
 SOCKET = "growerhub-native.socket"
 PROXY = "growerhub-native.service"
 PERIOD = 6
@@ -37,12 +38,20 @@ def ready_proxy(address):
     cfg=app.config()
     return (not PROVISION.exists() and cfg.get("LOCAL_MQTT_BIND_IP")=="127.0.0.1"
             and cfg.get("LOCAL_MQTT_BIND_PORT")=="18883" and cfg.get("LOCAL_LAN_IP")==address
-            and (Path("/etc/systemd/system") / SOCKET).is_file())
+            and (UNITS / SOCKET).is_file())
 
 
 def install_proxy(address):
     address = str(ipaddress.IPv4Address(address))
     if ready_proxy(address):
+        path=UNITS / SOCKET
+        current=path.read_text()
+        if ("ListenStream="+address+":8883") not in current: raise ValueError("Unexpected native socket address")
+        if "FreeBind=yes" not in current:
+            app.atomic(path,current.replace("[Socket]","[Socket]\nFreeBind=yes",1).encode(),0o644)
+            unit("daemon-reload")
+        if not NATIVE_CLOSED.exists():
+            unit("start",SOCKET)
         return
     if not (ROOT / "broker/clients.json").is_file():
         return
@@ -60,9 +69,9 @@ def install_proxy(address):
         cfg=app.config()
         old={key:cfg.get(key) for key in ("LOCAL_MQTT_BIND_IP","LOCAL_MQTT_BIND_PORT")}
         app.atomic(PROVISION,json.dumps(old).encode(),0o600)
-    base = Path("/etc/systemd/system")
+    base = UNITS
     app.atomic(base / SOCKET, ("[Unit]\nDescription=Grovika LAN MQTTS\nConditionPathExists=!"+str(NATIVE_CLOSED)+
-            "\n[Socket]\nListenStream="+address+":8883\n[Install]\nWantedBy=sockets.target\n").encode(),0o644)
+            "\n[Socket]\nFreeBind=yes\nListenStream="+address+":8883\n[Install]\nWantedBy=sockets.target\n").encode(),0o644)
     app.atomic(base / PROXY, ("[Unit]\nDescription=Grovika MQTT ingress\nRequires="+SOCKET+
             "\nAfter="+SOCKET+"\n[Service]\nDynamicUser=yes\nNoNewPrivileges=yes\nExecStart="+proxyd+
             " 127.0.0.1:18883\n").encode(),0o644)
@@ -124,7 +133,13 @@ def remote(job,action,book=None):
         raise ValueError("Farm checkpoint too large")
     req=Request("https://growerhub.ru/api/farm-node/"+str(job["farm"])+"/standby", data=data,
                 headers={"Content-Type":"application/json","X-Farm-Link":job["token"]})
-    with build_opener(app.FixedOrigin()).open(req, timeout=5) as response:
+    try: opened=build_opener(app.FixedOrigin()).open(req,timeout=5)
+    except HTTPError as exc:
+        if exc.code in (502,503,504):
+            exc.close()
+            raise URLError("Cloud unavailable") from None
+        raise
+    with opened as response:
         raw=response.read(2097153)
         if len(raw)>2097152: raise ValueError("Farm checkpoint too large")
         result=json.loads(raw)
@@ -219,8 +234,11 @@ def watch(job,state,now):
                 else: return
             if (job["revision"],job.get("native"))!=(state["revision"],exclusive(state)):
                 persist(job,"local",revision=state["revision"],native=exclusive(state))
-            if job.get("native") and not ready_proxy(app.config()["LOCAL_LAN_IP"]) and state["safe_install"]:
-                install_proxy(app.config()["LOCAL_LAN_IP"])
+            if job.get("native") and now>=job.get("nextIngressCheck",0):
+                address=app.config()["LOCAL_LAN_IP"]
+                if ready_proxy(address) or state["safe_install"]:
+                    install_proxy(address)
+                    job["nextIngressCheck"]=now+60
             job["lastGood"]=now
             if not job.get("announced") and now>=job.get("nextRegistration",0):
                 job["nextRegistration"]=now+60
@@ -244,8 +262,10 @@ def watch(job,state,now):
         book=None
         if state is not None:
             if not state or state["mode"]!="reliability" or state["revision"]!=job["revision"] or state["autonomy"] or blocked(job):
+                if job.get("native"): native(False)
                 fence(job,"local"); persist(job,"local"); return
-            book=prepare_book(job)
+            try: book=prepare_book(job)
+            except (subprocess.SubprocessError,OSError): book=None
             if len(json.dumps(book,separators=(",",":")).encode())>1900000: book=None
         if job.get("native") and ready_proxy(app.config()["LOCAL_LAN_IP"]):
             native(True)
