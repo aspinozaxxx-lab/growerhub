@@ -90,6 +90,7 @@ public class FarmExecutionService {
                 && "cloud".equals(f.standbyPhase) && f.standbyUntil != null && clock.instant().isBefore(f.standbyUntil);
     }
     private StandbyStatus standbyStatus(FarmExecutionEntity f) {
+        if (f.handoffId!=null) return new StandbyStatus("waiting",null);
         if (!"reliability".equals(f.mode) || !"local".equals(f.authority)) return null;
         if (local.enabled()) {
             var gate=localGate(f);
