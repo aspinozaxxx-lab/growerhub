@@ -559,6 +559,12 @@ public class ZigbeeFacade {
         return toCoordinatorSummary(findOwnedCoordinator(user, coordinatorPublicId));
     }
     @Transactional(readOnly=true)
+    public boolean confirmedLiveCoordinator(AuthenticatedUser user,UUID publicId,LocalDateTime since) {
+        var summary=getCoordinator(user,publicId);
+        return "ONLINE".equals(String.valueOf(summary.status())) && summary.lastSeenAt()!=null && summary.lastSeenAt().isAfter(since);
+    }
+
+    @Transactional(readOnly=true)
     public boolean confirmedRecoveryConnection(AuthenticatedUser user,UUID publicId,java.time.LocalDateTime requested) {
         var summary=getCoordinator(user,publicId);
         var row=coordinatorRepository.findByPublicIdAndUserIdAndArchivedAtIsNull(publicId,user.id()).orElseThrow();

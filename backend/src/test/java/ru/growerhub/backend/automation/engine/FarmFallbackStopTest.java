@@ -11,6 +11,9 @@ import java.util.UUID;
 import ru.growerhub.backend.automation.jpa.FarmExecutionTargetEntity;
 import ru.growerhub.backend.automation.jpa.FarmExecutionTargetRepository;
 import ru.growerhub.backend.automation.contract.FarmExecutionData.NodeWork;
+import ru.growerhub.backend.automation.contract.FarmExecutionData.HandoffRequest;
+import ru.growerhub.backend.automation.jpa.FarmExecutionChangeEntity;
+import ru.growerhub.backend.automation.jpa.FarmExecutionChangeRepository;
 import static org.assertj.core.api.Assertions.assertThat;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -59,6 +62,51 @@ class FarmFallbackStopTest {
         assertThrows(DomainException.class,()->service.standby(7,link,next));
         assertThrows(DomainException.class,()->service.publish("gh/dev/board",send));
         verify(send,times(1)).run();
+    }
+
+    @Test
+    void plannedCloudModeParksAndRestoresTheSameLink(@TempDir Path temp) throws Exception {
+        var farms=mock(FarmExecutionRepository.class);
+        var changes=mock(FarmExecutionChangeRepository.class);
+        var now=java.time.Instant.parse("2026-01-03T08:30:00Z");
+        var service=new FarmExecutionService(farms,null,changes,null,null,new LocalFarmSettings(false,false),
+                Clock.fixed(now,java.time.ZoneOffset.UTC),temp.resolve("barrier"));
+        var f=new FarmExecutionEntity();
+        f.farmId=7; f.generation=UUID.randomUUID(); f.mode="reliability"; f.authority="local"; f.revision=12;
+        f.standbyPhase="local"; f.homeSwitchCapable=true;
+        var link="r".repeat(43);
+        f.linkHash=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(link.getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
+        var generation=f.generation;
+        when(farms.lock(7)).thenReturn(Optional.of(f));
+        when(farms.lockTarget("gh/dev/BOARD/cmd")).thenReturn(Optional.of(f));
+        var send=mock(Runnable.class);
+        for (String mode : List.of("cloud","reliability","cloud")) {
+            long rev=f.revision;
+            boolean keep=rev<14;
+            var change=new FarmExecutionChangeEntity();
+            change.id=UUID.randomUUID(); change.farmId=7; change.generation=generation;
+            change.mode=mode; change.keepLink=keep; change.status="pending"; change.baseRevision=rev; change.applyAfter=now;
+            when(changes.findById(change.id)).thenReturn(Optional.of(change));
+            var request=new HandoffRequest(generation,change.id,rev,"claim",null);
+            assertThat(service.handoffChange(service.handoffAccess(7,link,request),request)).isSameAs(change);
+            service.claimHandoff(f,change);
+            service.claimHandoff(f,change);
+            assertThrows(DomainException.class,()->service.publish("gh/dev/BOARD/cmd",send));
+            var complete=service.completeHandoff(f,change);
+            assertThat(complete.revision()).isEqualTo(rev+1);
+            assertThat(complete.mode()).isEqualTo(mode);
+            assertThat(complete.generation()).isEqualTo(generation);
+            if ("cloud".equals(mode)) service.publish("gh/dev/BOARD/cmd",send);
+            else assertThrows(DomainException.class,()->service.publish("gh/dev/BOARD/cmd",send));
+            if (keep) assertThat(f.generation).isEqualTo(generation);
+            else {
+                assertThat(f.generation).isNotEqualTo(generation);
+                assertThat(f.linkHash).isNull();
+                assertThrows(DomainException.class,()->service.handoffAccess(7,link,request));
+            }
+        }
+        verify(send,times(2)).run();
     }
 
     @Test

@@ -214,18 +214,44 @@ def restore(journal):
     status(stage="restored",error="health")
 
 
+def unfinished_watering(database):
+    has_reports=sql(database,"SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='device_state_last' AND column_name='direct_pump_at');")=="t"
+    if not has_reports:
+        return sql(database,"SELECT EXISTS(SELECT 1 FROM pump_watering_sessions WHERE finished_at IS NULL);")=="t"
+    # Proverka fizicheskogo OFF dlya prosrochennogo odnogo intervala, zapis zakroyet worker.
+    return sql(database,"""SELECT EXISTS(SELECT 1 FROM pump_watering_sessions w WHERE w.finished_at IS NULL AND NOT EXISTS (
+      SELECT 1 FROM device_state_last s WHERE s.device_id=w.device_key AND s.direct_broker_route='local'
+        AND s.direct_pump_status='off' AND s.direct_pump_at>timezone('UTC',now())-interval '2 minutes'
+        AND w.phase='running' AND w.mode='timed' AND NOT w.pulse_enabled AND w.planned_duration_s>0
+        AND s.direct_pump_at>greatest(w.phase_started_at,w.last_command_at)+make_interval(secs=>w.planned_duration_s)
+    ));""")=="t"
+
+
+def require_idle_transfer(database):
+    managed=sql(database,"SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='farm_execution' AND column_name='handoff_id');")=="t"
+    if managed and sql(database,"SELECT EXISTS (SELECT 1 FROM farm_execution WHERE handoff_id IS NOT NULL OR (standby_phase IS NOT NULL AND standby_phase NOT IN ('local','parked')));")=="t":
+        raise ValueError("standby")
+    for path in STATE.glob("standby-*.json"):
+        owner=load(path,{}).get("owner")
+        if owner=="local": continue
+        match=re.fullmatch(r"standby-([1-9][0-9]*)\.json",path.name)
+        if not (managed and owner=="cloud" and match and sql(database,f"""SELECT EXISTS (SELECT 1 FROM farm_execution
+            WHERE farm_id={int(match[1])} AND mode='cloud' AND authority='cloud' AND standby_phase='parked');""")=="t"):
+            raise ValueError("standby")
+
+
 def install(m):
     current=load(STATE/"status.json",{})
     if current.get("installedId")==m["id"]: return
-    if any(load(path,{}).get("owner")!="local" for path in STATE.glob("standby-*.json")):
-        raise ValueError("standby")
+    before=db_name()
+    require_idle_transfer(before)
     if not current.get("downloaded"): raise ValueError("download_first")
     candidate=unpack(m)
-    before=db_name(); cfg=config()
+    cfg=config()
     size=int(sql(before,"SELECT pg_database_size(current_database());"))
     free=int(compose("exec","-T","db","df","-Pk","/var/lib/postgresql/data").splitlines()[-1].split()[3])*1024
     if free<size+256*1024*1024: raise RuntimeError("space")
-    if sql(before,"SELECT count(*) FROM pump_watering_sessions WHERE finished_at IS NULL;")!="0": raise RuntimeError("watering")
+    if unfinished_watering(before): raise RuntimeError("watering")
     cancelled()
     previous={key:cfg.get(key) for key in ("LOCAL_APP_JAR","LOCAL_WEB_DIR","LOCAL_DATABASE_NAME")}
     database="growerhub_u"+str(m["sequence"])+"_"+os.urandom(4).hex()
@@ -235,7 +261,8 @@ def install(m):
     status(stage="installing",error=None)
     try:
         compose("stop","-t","25","backend")
-        if sql(before,"SELECT count(*) FROM pump_watering_sessions WHERE finished_at IS NULL;")!="0": raise RuntimeError("watering")
+        require_idle_transfer(before)
+        if unfinished_watering(before): raise RuntimeError("watering")
         sql("postgres",f'CREATE DATABASE "{database}" TEMPLATE "{before}";',timeout=180)
         select_runtime({"LOCAL_APP_JAR":str(candidate/"app.jar"),"LOCAL_WEB_DIR":str(candidate/"web"),"LOCAL_DATABASE_NAME":database})
         status(stage="verifying")

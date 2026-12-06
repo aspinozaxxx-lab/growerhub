@@ -58,6 +58,7 @@ const overview = {
 describe('FarmZonesSettings', () => {
   beforeEach(() => {
     fetchFarmsOverview.mockResolvedValue(overview);
+    farmExecutionRequest.mockResolvedValue({local:false,mode:'cloud',authority:'cloud',pending:[]});
     updateGreenhouse.mockResolvedValue({
       farms: [
         { ...overview.farms[0], greenhouses: [] },
@@ -83,6 +84,36 @@ describe('FarmZonesSettings', () => {
     expect(link).toHaveAttribute('href', home);
     expect(link.closest('section').querySelector('time')).toHaveAttribute('datetime', contact);
     expect(link.closest('section').querySelector('details')).not.toHaveAttribute('open');
+  });
+
+  it.each([true,false])('peredayet vybor privyazki pri perehode v oblako: %s', async (keepLink) => {
+    const status={local:false,linked:true,homeSwitchCapable:true,mode:'reliability',authority:'local',
+      revision:12,pending:[],applying:[],connection:'online'};
+    farmExecutionRequest.mockImplementation((farm,action)=>Promise.resolve(action==='/conflicts'?{}:status));
+    render(<FarmZonesSettings />);
+    const section=(await screen.findAllByText('Связь с облаком установлена'))[0].closest('section');
+    fireEvent.click(within(section).getByText('Изменить режим работы'));
+    fireEvent.click(await within(section).findByRole('radio',{name:/Только облако/}));
+    expect(await within(section).findByText('Можно вернуть управление домой с сайта. Для обратного перехода домашнее приложение должно быть включено.')).toBeVisible();
+    if (!keepLink) fireEvent.click(within(section).getByRole('radio',{name:/Отвязать домашний сервер/}));
+    fireEvent.click(within(section).getByRole('button',{name:'Применить режим'}));
+    await waitFor(()=>expect(farmExecutionRequest).toHaveBeenCalledWith(1,'/changes','POST',
+      expect.objectContaining({mode:'cloud',expectedRevision:12,keepLink})));
+  });
+
+  it('vozvrashchaet upravlenie privyazannomu domashnemu serveru', async () => {
+    const status={local:false,linked:true,homeSwitchCapable:true,
+      mode:'cloud',authority:'cloud',revision:13,pending:[],applying:[],connection:'offline'};
+    farmExecutionRequest.mockImplementation((farm,action)=>Promise.resolve(action==='/conflicts'?{}:status));
+    render(<FarmZonesSettings />);
+    const parkedText=(await screen.findAllByText('Домашнее приложение подключено для обратного перехода. Сценарии выполняет облако.'))[0];
+    const section=parkedText.closest('section');
+    expect(parkedText).toBeVisible();
+    fireEvent.click(within(section).getByText('Изменить режим работы'));
+    fireEvent.click(within(section).getByRole('radio',{name:/Повышение надёжности/}));
+    fireEvent.click(within(section).getByRole('button',{name:'Применить режим'}));
+    await waitFor(()=>expect(farmExecutionRequest).toHaveBeenCalledWith(1,'/changes','POST',
+      expect.objectContaining({mode:'reliability',expectedRevision:13,keepLink:true})));
   });
 
   afterEach(() => {

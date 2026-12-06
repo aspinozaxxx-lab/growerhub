@@ -7,18 +7,27 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 
 public final class FarmExecutionData {
     private FarmExecutionData() {}
-    public record Change(UUID id, String mode, Instant requestedAt, Instant applyAfter) {}
+    public record Change(UUID id, String mode, Instant requestedAt, Instant applyAfter, Boolean keepLink) {
+        public Change(UUID id, String mode, Instant requestedAt, Instant applyAfter) { this(id,mode,requestedAt,applyAfter,null); }
+    }
     public record Status(int farmId, boolean local, boolean observation, String authority, String mode,
                          long revision, Instant lastContact, List<Change> pending, List<Change> applying, boolean linked, List<String> localOnlyBoards,
-                         String connection, String homeUrl, StandbyStatus standby) {}
+                         String connection, String homeUrl, StandbyStatus standby, boolean homeSwitchCapable) {}
     public record StandbyStatus(String executor, Instant lastContact) {}
     public record StandbyRequest(UUID generation, long revision, long epoch, String action, ObjectNode runtime) {}
     public record StandbyReceipt(long epoch, String phase, int leaseSeconds, ObjectNode runtime) {}
     public record WaterIntent(String route,String ieee,String property,String on,String off,int channel,
             java.time.LocalDateTime start,java.time.LocalDateTime phaseStart,String source,String mode,int seconds,
             Integer duration,Integer maximum,boolean pulse,Integer pulseRun,Integer pulsePause,String key,int pending,List<Integer> boxIds) {}
-    public record WaterBoundary(Instant since,String route,long revision) {}
-    public record Plan(UUID id, String mode, long expectedRevision, Instant applyAfter) {}
+    public record WaterBoundary(Instant since,String route,long revision,boolean reserve) {
+        public WaterBoundary(Instant since,String route,long revision) { this(since,route,revision,false); }
+    }
+    public record Plan(UUID id, String mode, long expectedRevision, Instant applyAfter, Boolean keepLink) {
+        public Plan(UUID id,String mode,long expectedRevision,Instant applyAfter) { this(id,mode,expectedRevision,applyAfter,null); }
+    }
+    public record HandoffRequest(UUID generation, UUID change, long revision, String step, ObjectNode runtime) {}
+    public record HandoffReceipt(Receipt status, ObjectNode runtime) {}
+    public record HandoffWork(Instant since,String route,List<String> boards) {}
     public record Snapshot(java.nio.file.Path file, String checksum) {}
     public record Pairing(int farmId, UUID generation, String token) {}
     public record Code(String code,Instant expiresAt) {}
@@ -66,7 +75,10 @@ public final class FarmExecutionData {
                                      ru.growerhub.backend.zigbee.contract.ZigbeePairing homePairing) {}
 
     public record Resolution(String path,boolean useLocal,ObjectNode expected) {}
-    public record Report(UUID generation, String mode, long revision, UUID appliedChange, List<String> commissionedBoards, String homeOrigin) {
+    public record Report(UUID generation, String mode, long revision, UUID appliedChange, List<String> commissionedBoards, String homeOrigin, Boolean switchCapable) {
+        public Report(UUID generation, String mode, long revision, UUID appliedChange, List<String> boards,String origin) {
+            this(generation,mode,revision,appliedChange,boards,origin,null);
+        }
         public Report(UUID generation, String mode, long revision, UUID appliedChange, List<String> boards) {
             this(generation, mode, revision, appliedChange, boards, null);
         }

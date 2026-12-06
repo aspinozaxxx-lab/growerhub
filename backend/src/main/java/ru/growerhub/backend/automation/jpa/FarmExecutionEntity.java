@@ -22,6 +22,10 @@ public class FarmExecutionEntity {
     public Instant standbyHeartbeat;
     public Instant standbySync;
     public boolean standbyWaterReady;
+    public boolean homeSwitchCapable;
+    public UUID handoffId;
+    public Instant handoffAt;
+    public String handoffRoute;
     public UUID acceptedChange;
     public String nodeToken;
     public boolean reportDue;

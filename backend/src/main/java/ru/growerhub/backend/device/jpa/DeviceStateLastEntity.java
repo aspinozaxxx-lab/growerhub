@@ -41,6 +41,8 @@ public class DeviceStateLastEntity {
     public String directPumpStatus;
     public String directBrokerRoute;
     public Long directPolicyRevision;
+    public Boolean directBrokerHandoff;
+    public String directBrokerMode;
 
     protected DeviceStateLastEntity() {
     }

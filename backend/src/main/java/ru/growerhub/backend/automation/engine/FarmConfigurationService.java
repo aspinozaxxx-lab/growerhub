@@ -195,6 +195,11 @@ public class FarmConfigurationService {
     public SettingsReceipt accept(FarmExecutionEntity f,AuthenticatedUser owner,SettingsExchange req) {
         if (req.base()==null || req.current()==null || req.current().toString().length()>524288 || req.base().toString().length()>524288) throw invalid();
         var current=snapshot(f.farmId,owner,req.current().has("slots"));
+        if ("cloud".equals(f.authority) && f.handoffId!=null) {
+            f.settingsBase=current.toString();
+            f.settingsConflicts=null;
+            return new SettingsReceipt(f.generation,current,current,json.createObjectNode());
+        }
         var base=req.base().deepCopy();
         var decisions=read(f.settingsConflicts);
         var remembered=json.createObjectNode();
@@ -223,6 +228,10 @@ public class FarmConfigurationService {
         f.settingsBase=receipt.baseline().toString();
         f.settingsConflicts=receipt.conflicts().toString();
         return true;
+    }
+    public boolean agreedForHandoff(FarmExecutionEntity f,AuthenticatedUser owner) {
+        var base=read(f.settingsBase);
+        return read(f.settingsConflicts).isEmpty() && base.has("slots") && snapshot(f.farmId,owner,true).equals(base);
     }
     public ObjectNode conflicts(FarmExecutionEntity f) { return read(f.settingsConflicts); }
     public ObjectNode resolve(FarmExecutionEntity f,AuthenticatedUser owner,Resolution request,boolean local) {

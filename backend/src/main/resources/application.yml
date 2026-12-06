@@ -13,6 +13,8 @@ deployment:
     update-barrier: /run/growerhub/updater/state/paused
     # Dolg lokalnoj sluzhby prodlevat pravo rezerva do istecheniya etogo intervala.
     standby-lease: PT30S
+    # Predel zhurnala postoyannoj peredachi s zapasom na HTTP konvert.
+    handoff-checkpoint-limit: 1800KB
     # Marshrut dlya issledovannogo oblachnogo uzla.
     gateway: ${LOCAL_EXCHANGE_URL:http://exchange}
     # Interval mezhdu obrabotkoj lokalnyh reshenij.

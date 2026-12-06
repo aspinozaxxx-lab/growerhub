@@ -29,7 +29,11 @@ public interface FarmExecutionRepository extends JpaRepository<FarmExecutionEnti
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select f from FarmExecutionEntity f where f.farmId = :id")
     Optional<FarmExecutionEntity> lock(@Param("id") Integer id);
+    String TARGET_FARM="select f from FarmExecutionEntity f where f.farmId in " +
+            "(select t.farmId from FarmExecutionTargetEntity t where :topic=t.topicBase or locate(concat(t.topicBase,'/'),:topic)=1)";
+    @Query(TARGET_FARM)
+    Optional<FarmExecutionEntity> findTarget(@Param("topic") String topic);
     @Lock(LockModeType.PESSIMISTIC_READ)
-    @Query("select f from FarmExecutionEntity f where f.farmId in (select t.farmId from FarmExecutionTargetEntity t where :topic = t.topicBase or locate(concat(t.topicBase, '/'), :topic) = 1)")
+    @Query(TARGET_FARM)
     Optional<FarmExecutionEntity> lockTarget(@Param("topic") String topic);
 }

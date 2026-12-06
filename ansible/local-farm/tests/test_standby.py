@@ -93,6 +93,32 @@ class StandbyTest(unittest.TestCase):
         self.assertEqual(self.job["stage"],"cloud")
         self.assertEqual(self.remote.call_args.args[1:],("assume",None))
 
+    def test_planned_cloud_control_persists_without_home_or_wan(self):
+        parked=dict(self.state,authority="cloud",mode="cloud",revision=5,handoff=None,handoffRoute=None)
+        with patch.object(standby.app,"load",return_value={"owner":"local"}):
+            standby.watch(self.job,dict(self.state,handoff="move",handoffRoute=None),110)
+            self.assertEqual(self.trace,[])
+            standby.watch(self.job,dict(self.state,handoff="move",handoffRoute="cloud"),116)
+            self.assertEqual(self.trace,["route/cloud","parked"])
+            standby.watch(self.job,parked,122)
+            self.assertEqual(self.job["stage"],"parked")
+            standby.watch(self.job,None,1000)
+            standby.watch(self.job,dict(parked,handoff="return",handoffRoute="local"),1060)
+            self.assertEqual(self.trace[-2:],["mqtt/False","route/local"])
+            standby.watch(self.job,dict(self.state,revision=6),1070)
+            self.assertEqual(self.job["stage"],"local")
+            self.remote.assert_not_called()
+
+    def test_updater_distinguishes_parked_cloud_from_temporary_takeover(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder=Path(directory)
+            (folder/"standby-8.json").write_text('{"owner":"cloud"}')
+            with patch.object(standby.app,"STATE",folder), patch.object(standby.app,"sql",side_effect=["t","f","f"]):
+                with self.assertRaisesRegex(ValueError,"standby"):
+                    standby.app.require_idle_transfer("test")
+            with patch.object(standby.app,"STATE",folder), patch.object(standby.app,"sql",side_effect=["t","f","t"]):
+                standby.app.require_idle_transfer("test")
+
     def test_autonomy_makes_no_cloud_requests(self):
         for state in (dict(self.state,mode="autonomous"),dict(self.state,autonomy=True)):
             standby.watch(self.job,state,9000)

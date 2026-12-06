@@ -33,8 +33,13 @@ public class MqttPumpCommandGateway implements PumpCommandGateway {
     @Override
     public void publishStart(String deviceId, String correlationId, LocalDateTime startedAt, Integer durationS) {
         if (simulate(deviceId, correlationId, "start", durationS)) return;
-        CmdPumpStart cmd = new CmdPumpStart("pump.start", correlationId, startedAt, durationS);
+        CmdPumpStart cmd = new CmdPumpStart("pump.start", correlationId, startedAt, durationS, null);
         publishCommand(deviceId, cmd);
+    }
+
+    @Override
+    public void publishReserveStart(String deviceId,String correlationId,LocalDateTime startedAt,Integer durationS,long revision) {
+        publishCommand(deviceId,new CmdPumpStart("pump.start",correlationId,startedAt,durationS,revision));
     }
 
     @Override

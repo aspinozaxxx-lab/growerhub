@@ -59,6 +59,36 @@ void test_mqtt_config_missing_and_invalid() {
   TEST_ASSERT_EQUAL_STRING("mqtt.json invalid", invalid_mqtt.GetStatusReason());
 }
 
+void test_local_profile_can_be_parked_for_cloud_control() {
+  CleanupMqttStorage();
+  Services::StorageService storage;
+  Services::TimeService time_service;
+  Services::MqttService mqtt;
+  Core::Context ctx = BuildContext(&storage, &time_service, &mqtt);
+  storage.SetRootForTests(kRoot);
+  storage.Init(ctx);
+  const char* device = kDeviceId;
+  const char* raw = R"({"v":1,"device_id":"GROVIKA_040AB1","mode":"reliability","revision":12,
+    "host":"192.168.10.3","port":8883,"password":"0123456789012345678901234567890123456789012",
+    "ca":"-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----\n"})";
+  TEST_ASSERT_TRUE(Services::LocalBrokerProfile::Save(&storage, raw, device));
+  TEST_ASSERT_TRUE(Services::LocalBrokerProfile::ChangeMode(&storage, device, Services::BrokerMode::kCloud, 13, true));
+  Services::LocalBrokerProfile profile;
+  profile.Load(&storage, device);
+  TEST_ASSERT_EQUAL(static_cast<int>(Services::BrokerMode::kCloud), static_cast<int>(profile.mode));
+  TEST_ASSERT_EQUAL_STRING("192.168.10.3", profile.host);
+  Services::BrokerSelection route;
+  route.SetMode(profile.mode);
+  TEST_ASSERT_FALSE(route.UsesLocal());
+  TEST_ASSERT_FALSE(route.IsCloudFallback());
+  TEST_ASSERT_TRUE(Services::LocalBrokerProfile::ChangeMode(&storage, device, Services::BrokerMode::kReliable, 14));
+  profile.Load(&storage, device);
+  TEST_ASSERT_EQUAL(static_cast<int>(Services::BrokerMode::kReliable), static_cast<int>(profile.mode));
+  TEST_ASSERT_EQUAL_UINT32(14, profile.policy_revision);
+  TEST_ASSERT_EQUAL_STRING("192.168.10.3", profile.host);
+  CleanupMqttStorage();
+}
+
 void test_local_broker_separates_autonomy_fallback_and_manual_recovery() {
   using Services::BrokerMode;
   const char* envelope = R"({"type":"broker.enroll","device_id":"GROVIKA_040AB1","issued_at":1000})";

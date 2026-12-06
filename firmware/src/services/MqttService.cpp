@@ -361,12 +361,18 @@ bool MqttService::AcceptsInbound(const Core::Event& event) const {
   return event.type != Core::EventType::kMqttMessage || event.value == route_generation_;
 }
 
-bool MqttService::ApplyLocalPolicy(BrokerMode mode, uint32_t revision) {
-  if (!route_.UsesLocal() || !revision || revision < profile_.policy_revision ||
-      (mode != BrokerMode::kReliable && mode != BrokerMode::kAutonomous)) return false;
+bool MqttService::ApplyBrokerPolicy(BrokerMode mode, uint32_t revision) {
+  if (!revision || revision < profile_.policy_revision || mode == BrokerMode::kUnavailable) return false;
   if (revision == profile_.policy_revision) return mode == profile_.mode;
-  if (!LocalBrokerProfile::ChangeMode(storage_, device_id_, mode, revision)) return false;
-  ReloadRoute(true);
+  const bool uses_local = route_.UsesLocal();
+  const bool to_cloud = uses_local && profile_.mode == BrokerMode::kReliable &&
+                        mode == BrokerMode::kCloud && cloud_ready_;
+  const bool to_local = !uses_local && profile_.mode == BrokerMode::kCloud &&
+                        mode == BrokerMode::kReliable && profile_.host[0];
+  const bool stay_local = uses_local && mode != BrokerMode::kCloud;
+  if (!(stay_local || to_cloud || to_local) || (!stay_local && PumpActive())) return false;
+  if (!LocalBrokerProfile::ChangeMode(storage_, device_id_, mode, revision, to_cloud)) return false;
+  ReloadRoute(stay_local);
   return config_ready_ && profile_.mode == mode && profile_.policy_revision == revision;
 }
 

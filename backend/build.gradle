@@ -25,7 +25,7 @@ sourceSets {
 
 tasks.named('processResources') {
     from('../ansible/local-farm') {
-        include 'standby.py'
+        include 'standby.py', 'update_application.py'
         into 'local-farm'
     }
 }

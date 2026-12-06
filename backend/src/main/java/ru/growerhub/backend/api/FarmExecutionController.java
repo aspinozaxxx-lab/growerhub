@@ -70,7 +70,7 @@ public class FarmExecutionController {
     public ResponseEntity<Pairing> pair(@PathVariable int farm, @AuthenticationPrincipal AuthenticatedUser user) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(automation.pairFarmNode(farm,user));
     }
-    @PostMapping(value="/api/farm-node/{farm}/report", params={"!home-login","!observations","!zigbee-catalog","!device-commands","!device-result"})
+    @PostMapping(value="/api/farm-node/{farm}/report", params={"!home-login","!observations","!zigbee-catalog","!device-commands","!device-result","!handoff"})
     public Receipt report(@PathVariable int farm, @RequestHeader(value="X-Farm-Link",required=false) String link, @RequestBody Report report) {
         return automation.receiveFarmReport(farm,link,report);
     }
@@ -95,6 +95,10 @@ public class FarmExecutionController {
     @PostMapping("/api/farm-node/{farm}/grant")
     public Receipt grant(@PathVariable int farm,@RequestHeader(value="X-Farm-Link",required=false) String link,@RequestBody Transition receipt) {
         return automation.grantFarm(farm,link,receipt);
+    }
+    @PostMapping(value="/api/farm-node/{farm}/report",params="handoff")
+    public HandoffReceipt handoff(@PathVariable int farm,@RequestHeader("X-Farm-Link") String link,@RequestBody HandoffRequest request) {
+        return automation.coordinateFarmHandoff(farm,link,request);
     }
     @PostMapping("/api/farm-node/{farm}/standby")
     public StandbyReceipt standby(@PathVariable int farm,@RequestHeader("X-Farm-Link") String link,@RequestBody StandbyRequest request) {

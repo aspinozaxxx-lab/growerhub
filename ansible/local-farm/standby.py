@@ -154,6 +154,7 @@ def local_state(generation):
     generation=str(uuid.UUID(generation))
     result=app.sql(app.db_name(),f"""SELECT json_build_object('farm',f.farm_id,'generation',f.generation,'revision',f.revision,
       'mode',f.mode,'authority',f.authority,'token',f.node_token,'epoch',f.standby_epoch,'phase',f.standby_phase,
+      'handoff',to_jsonb(f)->>'handoff_id','handoffRoute',to_jsonb(f)->>'handoff_route',
       'good',f.standby_heartbeat BETWEEN now()-interval '75 seconds' AND now()+interval '2 seconds',
       'dbTime',extract(epoch from now()),'sync',extract(epoch from f.standby_sync),'autonomy',EXISTS(SELECT 1 FROM farm_execution_changes c WHERE c.farm_id=f.farm_id
         AND c.generation=f.generation AND c.mode='autonomous' AND c.status='applying'),
@@ -221,7 +222,35 @@ def disconnected(job,state,now):
     return True
 
 
+def planned_handoff(job,state,now):
+    if not state:
+        return job["stage"]=="parked"
+    if state.get("handoff"):
+        if job["stage"] not in ("local","parked"):
+            return False
+        direction=state.get("handoffRoute")
+        if direction=="local":
+            native(False)
+            fence(job,"local")
+        elif direction=="cloud":
+            fence(job,"cloud")
+            if job["stage"]!="parked":
+                persist(job,"parked")
+        return True
+    if state["authority"]=="cloud" and state["mode"]=="cloud":
+        if job["stage"]!="parked":
+            persist(job,"parked",revision=state["revision"])
+        return True
+    if job["stage"]=="parked":
+        if state["authority"]=="local" and state["mode"]=="reliability" and app.load(GATE,{}).get("owner")=="local":
+            persist(job,"local",revision=state["revision"],lastGood=now)
+        return True
+    return False
+
+
 def watch(job,state,now):
+    if planned_handoff(job,state,now):
+        return
     stage=job["stage"]
     if stage=="local":
         if state is not None and (not state or state["mode"]!="reliability" or state["authority"]!="local" or state["autonomy"]):
@@ -383,7 +412,23 @@ def watch(job,state,now):
         persist(job,"local",lastGood=now,recoveryContact=None,islandAt=None)
 
 
+def refresh_updater():
+    import zipfile
+    candidate=app.config().get("LOCAL_APP_JAR")
+    if not candidate or not Path(candidate).is_relative_to(app.RELEASES) or not Path(candidate).parent.joinpath("verified").is_file(): return
+    with zipfile.ZipFile(candidate) as jar:
+        name="BOOT-INF/classes/local-farm/update_application.py"
+        if name not in jar.namelist(): return
+        if jar.getinfo(name).file_size>131072: raise ValueError("archive")
+        program=jar.read(name)
+    target=ROOT/"update_application.py"
+    if not target.is_file() or target.read_bytes()!=program:
+        app.atomic(target,program,0o644)
+
+
 def main():
+    app.atomic(app.STATE/"managed-switch",b"1",0o644)
+    updater_ready=False
     job=app.load(LEDGER)
     if job: job["lastGood"]=job["cloudSeen"]=time.monotonic()
     while not stop.is_set():
@@ -393,6 +438,9 @@ def main():
             if gen and cfg.get("LOCAL_OBSERVE_ONLY","true")=="false" and not (app.STATE/"paused").exists():
                 with (ROOT/"updates/worker.lock").open("a") as lock:
                     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                    if not updater_ready and not app.JOURNAL.exists():
+                        refresh_updater()
+                        updater_ready=True
                     try: state=local_state(gen)
                     except (subprocess.SubprocessError, OSError): state=None
                     if job is None or job["generation"]!=gen:
