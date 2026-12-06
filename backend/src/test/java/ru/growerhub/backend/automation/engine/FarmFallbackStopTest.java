@@ -110,6 +110,36 @@ class FarmFallbackStopTest {
     }
 
     @Test
+    void onlyTheCurrentHandoffCanSendAPolicyWhileOrdinaryCommandsAreFenced(@TempDir Path temp) throws Exception {
+        var farms=mock(FarmExecutionRepository.class);
+        var f=new FarmExecutionEntity();
+        f.farmId=7; f.generation=UUID.randomUUID(); f.handoffId=UUID.randomUUID(); f.revision=12;
+        f.authority="local"; f.mode="reliability"; f.nodeToken="linked"; f.handoffRoute="cloud";
+        java.nio.file.Files.writeString(temp.resolve("standby-7.json"),
+                "{\"generation\":\""+f.generation+"\",\"owner\":\"cloud\"}");
+        String topic="gh/dev/GROVIKA_123ABC/cmd";
+        String request=f.handoffId.toString().replace("-","");
+        when(farms.lockTarget(topic)).thenReturn(Optional.of(f));
+        var home=new FarmExecutionService(farms,null,null,null,null,new LocalFarmSettings(true,false),
+                Clock.systemUTC(),temp.resolve("paused"));
+        var cloud=new FarmExecutionService(farms,null,null,null,null,new LocalFarmSettings(false,false),
+                Clock.systemUTC(),temp.resolve("paused"));
+        var send=mock(Runnable.class);
+        assertThrows(DomainException.class,()->home.publish(topic,send));
+        assertThrows(DomainException.class,()->home.publishHandoffPolicy(topic,"cloud",14,request,send));
+        assertThrows(DomainException.class,()->home.publishHandoffPolicy(topic,"cloud",13,"old",send));
+        assertThrows(DomainException.class,()->cloud.publishHandoffPolicy(topic,"cloud",13,request,send));
+        home.publishHandoffPolicy(topic,"cloud",13,request,send);
+        f.authority="cloud"; f.mode="cloud"; f.standbyPhase="parked"; f.handoffRoute=null;
+        assertThrows(DomainException.class,()->cloud.publish(topic,send));
+        assertThrows(DomainException.class,()->home.publishHandoffPolicy(topic,"reliability",13,request,send));
+        cloud.publishHandoffPolicy(topic,"reliability",13,request,send);
+        f.handoffId=null;
+        assertThrows(DomainException.class,()->cloud.publishHandoffPolicy(topic,"reliability",13,request,send));
+        verify(send,times(2)).run();
+    }
+
+    @Test
     void commissionedBoardKeepsItsLocalRouteUntilCloudAndHardwareConfirm(@TempDir Path temp) {
         String board="GROVIKA_123ABC", topic="gh/dev/"+board;
         var farms=mock(FarmExecutionRepository.class);

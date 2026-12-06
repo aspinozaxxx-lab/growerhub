@@ -73,6 +73,15 @@ public class PahoMqttPublisher implements MqttPublisher, SmartLifecycle {
         automation.publishForExecutor(topic, () -> publishSerialized(topic, payload, qos, retained));
     }
     @Override
+    public void publishBrokerPolicy(String deviceId,String mode,long revision,String correlation) {
+        deviceFacade.requirePhysicalTarget(deviceId);
+        if (!isRunning()) throw new IllegalStateException("MQTT client is not connected");
+        String topic="gh/dev/"+deviceId+"/cmd";
+        var policy=java.util.Map.of("type","broker.policy","mode",mode,"revision",revision,"correlation_id",correlation);
+        automation.publishFarmBrokerPolicy(topic,mode,revision,correlation,()->publishSerialized(topic,policy,1,false));
+    }
+
+    @Override
     public void publishEnrollment(String deviceId,java.util.Map<String,Object> profile) {
         deviceFacade.requirePhysicalTarget(deviceId);
         if (!"broker.enroll".equals(profile.get("type")) || !deviceId.equals(profile.get("device_id")) || !isRunning())

@@ -780,6 +780,19 @@ public class FarmExecutionService {
         if (!allowed) throw conflict("Команды этому оборудованию передаёт другой исполнитель");
         action.run();
     }
+    public void publishHandoffPolicy(String topic,String mode,long revision,String correlation,Runnable action) {
+        var f=farms.lockTarget(topic).orElseThrow(()->conflict("Оборудование не привязано к передаваемой ферме"));
+        boolean authorized=local.enabled()
+                ? "cloud".equals(mode) && "local".equals(f.authority) && "reliability".equals(f.mode)
+                    && "cloud".equals(f.handoffRoute) && "cloud".equals(localGate(f))
+                : "reliability".equals(mode) && "cloud".equals(f.authority) && "cloud".equals(f.mode)
+                    && "parked".equals(f.standbyPhase);
+        if (!authorized || paused() || local.observeOnly() || f.handoffId==null || f.revision+1!=revision
+                || !f.handoffId.toString().replace("-","").equals(correlation))
+            throw conflict("Команда смены брокера не соответствует текущей передаче");
+        action.run();
+    }
+
     public void enroll(String topic,Runnable action) {
         if (local.enabled() || !farms.lockTarget(topic).map(f -> "fenced".equals(f.authority)).orElse(false))
             throw conflict("Сначала подготовьте передачу фермы на локальный сервер");

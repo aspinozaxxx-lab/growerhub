@@ -13,6 +13,7 @@
   },
   "entries": [
     {"id":"farm-cloud-home-switch","published_at":"2026-12-06","kind":"feature","article_id":"perekluchenie-fermy-oblako-dom"},
+    {"id":"grovika-broker-handoff-finish","published_at":"2026-12-06","kind":"fix","text":"Grovika завершает смену MQTT-сервера при переключении фермы между облаком и домом."},
     {"id":"home-watering-completion","published_at":"2026-12-06","kind":"fix","text":"Журнал домашней фермы снова закрывает завершённые поливы по состоянию насоса, освобождая канал для следующего запуска."},
     {"id":"home-growerhub-mode-guide","published_at":"2026-12-06","kind":"article_update","article_id":"lokalnyy-growerhub-bez-interneta","text":"В руководстве по домашнему GrowerHub описано штатное переключение на облако с сохранением привязки и с отвязкой."},
     {"id":"farm-cloud-standby","published_at":"2026-12-06","kind":"feature","article_id":"rezervnoe-upravlenie-fermoy-pri-otkaze-servera"},

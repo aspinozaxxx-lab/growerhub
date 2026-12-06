@@ -835,6 +835,11 @@ public class AutomationFacade {
         },publish);
     }
     @Transactional
+    public void publishFarmBrokerPolicy(String topic,String mode,long revision,String correlation,Runnable publish) {
+        execution.publishHandoffPolicy(topic,mode,revision,correlation,publish);
+    }
+
+    @Transactional
     public void publishForExecutor(String topic, Runnable publish) {
         execution.publish(topic,publish);
     }
