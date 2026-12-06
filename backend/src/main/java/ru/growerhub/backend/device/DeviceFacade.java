@@ -233,6 +233,13 @@ public class DeviceFacade {
         return device != null && userId.equals(device.getUserId());
     }
 
+    @Transactional(readOnly=true)
+    public void sendBrokerPolicy(String deviceId,ru.growerhub.backend.common.contract.AuthenticatedUser owner,String mode,long revision,String correlation) {
+        if (owner==null || !canUserAccessDevice(deviceId,owner.id())) throw new DomainException("not_found","Устройство не найдено");
+        requirePhysicalTarget(deviceId);
+        profileSender.policy(deviceId,java.util.Map.of("type","broker.policy","mode",mode,"revision",revision,"correlation_id",correlation));
+    }
+
     @Transactional
     public void enrollLocalBroker(String deviceId, ru.growerhub.backend.common.contract.AuthenticatedUser owner, ru.growerhub.backend.device.contract.DeviceBrokerProfile p) {
         if (owner==null || !canUserAccessDevice(deviceId,owner.id())) throw new DomainException("not_found","Устройство не найдено");
@@ -433,12 +440,13 @@ public class DeviceFacade {
     public void handleState(String deviceId, DeviceShadowState state, LocalDateTime now) {
         if (isSimulatedDevice(deviceId)) throw new DomainException("forbidden", "MQTT ne menjaet demo");
         ingestState(deviceId, state, now);
-        if (state!=null && state.pump()!=null && "reliability".equals(state.brokerMode())
+        if (state!=null && state.pump()!=null && java.util.Set.of("reliability","cloud","autonomous").contains(java.util.Objects.toString(state.brokerMode(),""))
                 && java.util.Set.of("local","cloud").contains(java.util.Objects.toString(state.brokerRoute(),""))) {
             deviceStateLastRepository.findByDeviceId(deviceId).ifPresent(row -> {
                 row.directPumpAt=now; row.directPumpStatus="off".equalsIgnoreCase(state.pump().status()) ? "off"
                         : "on".equalsIgnoreCase(state.pump().status()) ? "on" : null;
                 row.directBrokerRoute=state.brokerRoute(); row.directPolicyRevision=state.brokerPolicyRevision();
+                row.directBrokerHandoff=state.brokerHandoff(); row.directBrokerMode=state.brokerMode();
             });
         }
     }
@@ -446,7 +454,7 @@ public class DeviceFacade {
     @Transactional(readOnly=true)
     public DeviceShadowState.PumpReport directPumpReport(String deviceId) {
         return deviceStateLastRepository.findByDeviceId(deviceId).filter(row -> row.directPumpAt!=null)
-                .map(row -> new DeviceShadowState.PumpReport(row.directPumpAt,row.directPumpStatus,row.directBrokerRoute,row.directPolicyRevision)).orElse(null);
+                .map(row -> new DeviceShadowState.PumpReport(row.directPumpAt,row.directPumpStatus,row.directBrokerRoute,row.directPolicyRevision,row.directBrokerHandoff,row.directBrokerMode)).orElse(null);
     }
 
     private void ingestState(String deviceId, DeviceShadowState state, LocalDateTime now) {

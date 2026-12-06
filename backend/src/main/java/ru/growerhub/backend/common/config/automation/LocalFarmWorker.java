@@ -52,6 +52,10 @@ public class LocalFarmWorker {
         for (var node : farms.localNodes()) {
             try { step(node); }
             catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
+            catch (ExchangeFailure ex) {
+                if (ex.linkRevoked) farms.retireHomeLink(node);
+                log.debug("Farm exchange postponed farm={} status={}",node.farmId(),ex.status);
+            }
             catch (Exception ex) { log.debug("Local farm operation postponed farm={} reason={}",node.farmId(),ex.getClass().getSimpleName()); }
         }
     }
@@ -73,15 +77,21 @@ public class LocalFarmWorker {
             farms.receiveFarmReceipt(node,grant);
             return;
         }
-        var commissioned = farms.localCommissionedBoards(node);
+        var commissioned = "local".equals(node.authority()) ? farms.localCommissionedBoards(node) : java.util.List.<String>of();
         var batch = commissioned;
         if (commissioned.size() > 64) {
             int groups = (commissioned.size()+63)/64;
             int first = Math.floorMod(clock.instant().getEpochSecond()/30, groups)*64;
             batch = commissioned.subList(first, Math.min(first+64, commissioned.size()));
         }
-        var receipt=post(node,"report",new Report(node.generation(),node.mode(),node.revision(),node.applied(),batch,homeOrigin));
+        var receipt=post(node,"report",new Report(node.generation(),node.mode(),node.revision(),node.applied(),batch,homeOrigin,farms.managedHandoffSupported()));
         farms.receiveFarmReceipt(node,receipt);
+        if (receipt.revision()!=node.revision()) return;
+        for (var planned : receipt.pending()) {
+            if (planned.keepLink()==null || planned.applyAfter().isAfter(clock.instant())) continue;
+            managedHandoff(node,planned);
+            return;
+        }
         if (!"local".equals(node.authority()) || "autonomous".equals(node.mode())) return;
         for (var planned : receipt.pending()) {
             if (planned.applyAfter().isAfter(clock.instant()) || "cloud".equals(planned.mode())) continue;
@@ -139,10 +149,36 @@ public class LocalFarmWorker {
         } catch (java.io.IOException | RuntimeException ex) {
             log.debug("Obmen ruchnymi komandami otlozhen farm={} reason={}",node.farmId(),ex.getClass().getSimpleName());
         }
-        var settings=farms.localFarmSettings(node,extendedSettings);
-        var confirmed=post(node,"settings",settings,SettingsReceipt.class,1048576);
-        farms.receiveFarmSettings(node,settings,confirmed);
+        syncSettings(node,extendedSettings);
     }
+
+    private boolean syncSettings(NodeWork node,boolean extended) throws Exception {
+        var settings=farms.localFarmSettings(node,extended);
+        var receipt=post(node,"settings",settings,SettingsReceipt.class,1048576);
+        return farms.receiveFarmSettings(node,settings,receipt) && receipt.conflicts().isEmpty();
+    }
+
+    private HandoffReceipt handoff(NodeWork node,Change change,String step,com.fasterxml.jackson.databind.node.ObjectNode runtime) throws Exception {
+        return post(node,"report?handoff",new HandoffRequest(node.generation(),change.id(),node.revision(),step,runtime),
+                HandoffReceipt.class,2097152);
+    }
+
+    private void managedHandoff(NodeWork node,Change change) throws Exception {
+        farms.beginHomeHandoff(node,change);
+        var grant=handoff(node,change,"claim",null);
+        if (grant.status().revision()>node.revision()) {
+            farms.confirmHomeHandoff(node,change,grant.status());
+            return;
+        }
+        if (!syncSettings(node,true)) return;
+        var current=farms.prepareHomeHandoff(node,change,grant.runtime());
+        if (current.route()==null) return;
+        if ("local".equals(current.route())) handoff(node,change,"route",null);
+        var runtime=farms.verifyHomeHandoff(node,change);
+        var result=handoff(node,change,"finish",runtime);
+        farms.confirmHomeHandoff(node,change,result.status());
+    }
+
     private void sendInventory(NodeWork node, InventoryRequest request) throws Exception {
         var devices = farms.localCoordinatorInventory(node, request);
         int start = 0;
@@ -173,6 +209,15 @@ public class LocalFarmWorker {
         return false;
     }
 
+    private static class ExchangeFailure extends java.io.IOException {
+        private final int status;
+        private final boolean linkRevoked;
+        ExchangeFailure(int status,boolean linkRevoked) {
+            super("Exchange status "+status);
+            this.status=status; this.linkRevoked=linkRevoked;
+        }
+    }
+
     private Receipt post(NodeWork node,String operation,Object body) throws Exception {
         return post(node,operation,body,Receipt.class,32768);
     }
@@ -182,7 +227,17 @@ public class LocalFarmWorker {
                 .header("X-Farm-Link",node.token()).POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body))).build();
         var response=client.send(request,HttpResponse.BodyHandlers.ofInputStream());
         try (var stream=response.body()) {
-            if (response.statusCode()!=200) throw new java.io.IOException("Exchange status "+response.statusCode());
+            if (response.statusCode()!=200) {
+                int status=response.statusCode();
+                boolean revoked=false;
+                if (status==403) {
+                    var failure=stream.readNBytes(1024);
+                    try {
+                        revoked="Недействительная привязка".equals(json.readTree(failure).path("detail").asText());
+                    } catch (java.io.IOException ignored) { }
+                }
+                throw new ExchangeFailure(status,revoked);
+            }
             byte[] bytes=stream.readNBytes(limit+1);
             if(bytes.length>limit) throw new java.io.IOException("Exchange response too large");
             return json.readValue(bytes,type);

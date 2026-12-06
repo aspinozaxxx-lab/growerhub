@@ -1,7 +1,9 @@
 package ru.growerhub.backend.automation;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
@@ -476,19 +478,21 @@ public class AutomationFacade {
     public FarmExecutionData.SettingsExchange localFarmSettings(FarmExecutionData.NodeWork node,boolean extended) {
         var owner=new AuthenticatedUser(requireRoom(node.farmId()).getUserId(),"user");
         lockControlOwner(owner.id());
-        return farmConfiguration.outgoing(execution.settingsLocal(node.farmId(),node.generation()),owner,extended);
+        return farmConfiguration.outgoing(execution.configurationHome(node),owner,extended);
     }
     public FarmExecutionData.SettingsReceipt exchangeFarmSettings(int id,String token,FarmExecutionData.SettingsExchange payload) {
         if (payload==null) throw new DomainException("bad_request","Проверьте настройки фермы");
         var owner=new AuthenticatedUser(requireRoom(id).getUserId(),"user");
         lockControlOwner(owner.id());
-        return farmConfiguration.accept(execution.settingsCloud(id,token,payload.generation()),owner,payload);
+        return farmConfiguration.accept(execution.configurationCloud(id,token,payload.generation()),owner,payload);
     }
-    public void receiveFarmSettings(FarmExecutionData.NodeWork node,FarmExecutionData.SettingsExchange sent,FarmExecutionData.SettingsReceipt receipt) {
+    public boolean receiveFarmSettings(FarmExecutionData.NodeWork node,FarmExecutionData.SettingsExchange sent,FarmExecutionData.SettingsReceipt receipt) {
         var owner=new AuthenticatedUser(requireRoom(node.farmId()).getUserId(),"user");
         lockControlOwner(owner.id());
-        var farm=execution.settingsLocal(node.farmId(),node.generation());
-        if (farmConfiguration.received(farm,owner,sent,receipt)) farm.standbySync=clock.instant();
+        var farm=execution.configurationHome(node);
+        boolean accepted=farmConfiguration.received(farm,owner,sent,receipt);
+        if (accepted) farm.standbySync=clock.instant();
+        return accepted;
     }
 
     public List<FarmExecutionData.PairingCoordinator> pairingCoordinators(AuthenticatedUser user) {
@@ -641,6 +645,152 @@ public class AutomationFacade {
     }
     @Transactional
     public void confirmFarmPolicy(int farmId,FarmExecutionData.Policy policy) { execution.confirmed(farmId,policy); }
+    @Transactional
+    public FarmExecutionData.HandoffReceipt coordinateFarmHandoff(int id,String token,FarmExecutionData.HandoffRequest request) {
+        var owner=lockHandoffOwner(id);
+        var f=execution.handoffAccess(id,token,request);
+        var change=execution.handoffChange(f,request);
+        if (execution.handoffAlreadyFinished(f,change))
+            return new FarmExecutionData.HandoffReceipt(execution.handoffReceipt(f),null);
+        boolean toCloud="cloud".equals(change.mode);
+        var routes=execution.registeredRoutes(id);
+        var farm=handoffFarm(id,owner,routes);
+        var boards=handoffBoards(routes);
+        ObjectNode runtime=null;
+        switch (Objects.toString(request.step(),"")) {
+            case "claim" -> {
+                if (!toCloud && f.handoffId==null) requireQuietFarm(farm,owner,routes,boards,"cloud",f.revision);
+                execution.claimHandoff(f,change);
+                if (!toCloud) runtime=execution.readRuntime(id);
+            }
+            case "route" -> {
+                execution.requireHandoff(f,change);
+                if (toCloud) throw new DomainException("conflict","Ожидаем домашнее подтверждение");
+                sendHandoffPolicies(boards,owner,"cloud","reliability",f.revision+1,change.id);
+            }
+            case "finish" -> {
+                execution.requireHandoff(f,change);
+                if (!farmConfiguration.agreedForHandoff(f,owner))
+                    throw new DomainException("conflict","Ожидаем сверку настроек фермы");
+                if (toCloud) {
+                    requireHandoffTargets(owner,routes,boards,"cloud",f.revision+1,f.handoffAt);
+                    execution.applyRuntime(id,request.runtime());
+                }
+                return new FarmExecutionData.HandoffReceipt(execution.completeHandoff(f,change),null);
+            }
+            default -> throw new DomainException("bad_request","Проверьте этап передачи управления");
+        }
+        return new FarmExecutionData.HandoffReceipt(execution.handoffReceipt(f),runtime);
+    }
+
+    public boolean managedHandoffSupported() { return execution.managedHandoffSupported(); }
+
+    @Transactional
+    public FarmExecutionData.HandoffWork beginHomeHandoff(FarmExecutionData.NodeWork node,FarmExecutionData.Change change) {
+        var owner=lockHandoffOwner(node.farmId());
+        var f=execution.lockHomeHandoff(node);
+        if (f.handoffId==null) {
+            var routes=execution.registeredRoutes(f.farmId);
+            var farm=handoffFarm(f.farmId,owner,routes);
+            if ("cloud".equals(change.mode())) {
+                requireQuietFarm(farm,owner,routes,handoffBoards(routes),"local",f.revision);
+                execution.readRuntime(f.farmId);
+            }
+        }
+        execution.beginHomeHandoff(f,change);
+        return execution.homeHandoffWork(f,change);
+    }
+
+    @Transactional
+    public FarmExecutionData.HandoffWork prepareHomeHandoff(FarmExecutionData.NodeWork node,FarmExecutionData.Change change,ObjectNode runtime) {
+        var owner=lockHandoffOwner(node.farmId());
+        var f=execution.lockHomeHandoff(node);
+        if (!farmConfiguration.agreedForHandoff(f,owner))
+            throw new DomainException("conflict","Ожидаем сверку настроек фермы");
+        execution.setHomeHandoffRoute(f,change,runtime);
+        return execution.homeHandoffWork(f,change);
+    }
+
+    @Transactional
+    public ObjectNode verifyHomeHandoff(FarmExecutionData.NodeWork node,FarmExecutionData.Change change) {
+        var owner=lockHandoffOwner(node.farmId());
+        var f=execution.lockHomeHandoff(node);
+        var work=execution.homeHandoffWork(f,change);
+        var routes=execution.registeredRoutes(node.farmId());
+        handoffFarm(node.farmId(),owner,routes);
+        if ("cloud".equals(work.route())) {
+            sendHandoffPolicies(work.boards(),owner,"local","cloud",node.revision()+1,change.id());
+            return execution.readRuntime(node.farmId());
+        }
+        if (!"local".equals(work.route())) throw new DomainException("conflict","Ожидаем службу координатора");
+        requireHandoffTargets(owner,routes,work.boards(),"local",node.revision()+1,work.since());
+        return null;
+    }
+
+    @Transactional
+    public void confirmHomeHandoff(FarmExecutionData.NodeWork node,FarmExecutionData.Change change,FarmExecutionData.Receipt receipt) {
+        execution.confirmHomeHandoff(node,change,receipt);
+    }
+
+    @Transactional
+    public void retireHomeLink(FarmExecutionData.NodeWork node) { execution.retireHomeLink(node); }
+
+    private AuthenticatedUser lockHandoffOwner(int id) {
+        var owner=new AuthenticatedUser(requireRoom(id).getUserId(),"user");
+        lockControlOwner(owner.id());
+        return owner;
+    }
+
+    private AutomationData.UserFarm handoffFarm(int id,AuthenticatedUser owner,Set<String> routes) {
+        var overview=getFarmsOverview(owner);
+        var farm=overview.farms().stream().filter(f->f.id()==id).findFirst().orElseThrow();
+        if (!routes.containsAll(executionRoutes(owner,farm,overview.resourceCatalog())))
+            throw new DomainException("conflict","Сначала подключите все назначенные устройства к обоим исполнителям");
+        return farm;
+    }
+
+    private List<String> handoffBoards(Set<String> routes) {
+        return routes.stream().filter(t -> t.startsWith("gh/dev/")).map(t -> t.substring(7)).toList();
+    }
+
+    private void requireQuietFarm(AutomationData.UserFarm farm,AuthenticatedUser owner,Set<String> routes,List<String> boards,String route,long revision) {
+        var slots=java.util.stream.Stream.concat(farm.slots().stream(),farm.greenhouses().stream().flatMap(g -> g.slots().stream()))
+                .map(AutomationData.ResourceBinding::id).collect(Collectors.toSet());
+        var zones=farm.greenhouses().stream().map(AutomationData.Greenhouse::id).collect(Collectors.toSet());
+        if (controls.awaitingHardware(owner,slots) || rules.dispatchInProgress(owner,farm.id(),zones))
+            throw new DomainException("conflict","Дождитесь подтверждения текущих команд фермы");
+        if (pumpFacade.listActiveSessionProbes().stream().filter(p -> Objects.equals(p.ownerId(),owner.id())).anyMatch(p ->
+                routes.contains(p.zigbeeTarget()==null ? "gh/dev/"+p.deviceKey() : zigbeeFacade.wateringRoute(p.zigbeeTarget().coordinatorId()))))
+            throw new DomainException("conflict","Дождитесь завершения полива");
+        if (boards.stream().anyMatch(board -> !readyHandoffBoard(board,route,revision,null)))
+            throw new DomainException("conflict","Нужны обновлённая Grovika и свежее сообщение об остановке насоса");
+    }
+
+    private boolean readyHandoffBoard(String board,String route,long revision,Instant after) {
+        var state=deviceFacade.directPumpReport(board);
+        var fw=deviceFacade.getFirmwareStatus(board);
+        return fw!=null && fw.online() && state!=null && Boolean.TRUE.equals(state.brokerHandoff()) &&
+                route.equals(state.route()) && Long.valueOf(revision).equals(state.revision()) && "off".equals(state.status()) &&
+                ("cloud".equals(route) ? "cloud" : "reliability").equals(state.mode()) &&
+                (after==null || state.receivedAt().isAfter(LocalDateTime.ofInstant(after,ZoneOffset.UTC)));
+    }
+
+    private void sendHandoffPolicies(List<String> boards,AuthenticatedUser owner,String source,String target,long revision,UUID change) {
+        for (String board : boards) {
+            if (readyHandoffBoard(board,source,revision-1,null))
+                deviceFacade.sendBrokerPolicy(board,owner,target,revision,change.toString().replace("-",""));
+        }
+    }
+
+    private void requireHandoffTargets(AuthenticatedUser owner,Set<String> routes,List<String> boards,String route,long revision,Instant after) {
+        if (boards.stream().anyMatch(board -> !readyHandoffBoard(board,route,revision,after)))
+            throw new DomainException("conflict","Ожидаем подключение Grovika и подтверждение остановки насоса");
+        var since=LocalDateTime.ofInstant(after,ZoneOffset.UTC);
+        for (var c : zigbeeFacade.listCoordinators(owner))
+            if (routes.contains(c.baseTopic()) && !zigbeeFacade.confirmedLiveCoordinator(owner,c.id(),since))
+                throw new DomainException("conflict","Ожидаем живые сообщения от Zigbee2MQTT");
+    }
+
     @Transactional
     public FarmExecutionData.Status recoverFarm(int id,AuthenticatedUser user,FarmExecutionData.Recovery request) {
         var since=LocalDateTime.ofInstant(execution.recoveryRequested(id,user,request),ZoneOffset.UTC);

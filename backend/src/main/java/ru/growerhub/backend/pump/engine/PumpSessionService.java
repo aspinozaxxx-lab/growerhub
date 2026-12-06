@@ -1458,6 +1458,11 @@ public class PumpSessionService {
         String route=target==null ? "gh/dev/"+session.getDeviceKey() : zigbeeFacade.wateringRoute(target.coordinatorId());
         var boundary=automation.waterBoundary(route);
         if (boundary!=null && !confirmedIdle(boundary,session.getDeviceKey(),target,session.getZigbeeOnValue(),session.getZigbeeOffValue())) throw awaitingDevice();
+        if (target==null && boundary!=null && boundary.reserve()) {
+            var report=deviceFacade.directPumpReport(session.getDeviceKey());
+            if (report==null || !Boolean.TRUE.equals(report.brokerHandoff()))
+                throw new DomainException("conflict","Для запуска полива через облачный резерв обновите прошивку Grovika");
+        }
         if (automation.needsWaterReceipt(route)) {
             var boxes=boxRepository.findAllBySession_IdOrderById(session.getId()).stream().map(PumpWateringSessionBoxEntity::getBoxId)
                     .filter(java.util.Objects::nonNull).toList();
@@ -1469,6 +1474,8 @@ public class PumpSessionService {
         }
         if (session.isZigbee()) {
             zigbeeFacade.startWatering(zigbeeTarget(session), durationS, new AuthenticatedUser(session.getUserId(), "user"));
+        } else if (boundary!=null && boundary.reserve()) {
+            commandGateway.publishReserveStart(session.getDeviceKey(),correlationId,now,durationS,boundary.revision());
         } else commandGateway.publishStart(session.getDeviceKey(), correlationId, now, durationS);
     }
 

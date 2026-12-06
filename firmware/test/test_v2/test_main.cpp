@@ -58,6 +58,7 @@ void test_logger_prefix_synced();
 void test_time_service_retry_schedule_on_fail();
 void test_time_service_resync_schedule_on_success();
 void test_mqtt_config_missing_and_invalid();
+void test_local_profile_can_be_parked_for_cloud_control();
 void test_local_broker_separates_autonomy_fallback_and_manual_recovery();
 void test_mqtt_config_tls_time_gate_and_secret_free_log();
 void test_mqtt_config_rejects_other_device_and_state_topic_is_scoped();
@@ -127,6 +128,7 @@ int main(int argc, char** argv) {
   RUN_TEST(test_time_service_retry_schedule_on_fail);
   RUN_TEST(test_time_service_resync_schedule_on_success);
   RUN_TEST(test_mqtt_config_missing_and_invalid);
+  RUN_TEST(test_local_profile_can_be_parked_for_cloud_control);
   RUN_TEST(test_local_broker_separates_autonomy_fallback_and_manual_recovery);
   RUN_TEST(test_mqtt_config_tls_time_gate_and_secret_free_log);
   RUN_TEST(test_mqtt_config_rejects_other_device_and_state_topic_is_scoped);

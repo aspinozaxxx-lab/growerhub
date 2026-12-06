@@ -121,6 +121,7 @@ bool ParseCommand(const char* json, Command& out, ParseError& error) {
       return false;
     }
     out.duration_s = duration_s;
+    ExtractUintField(json, "standby_revision", out.policy_revision);
     return true;
   }
 
@@ -138,7 +139,8 @@ bool ParseCommand(const char* json, Command& out, ParseError& error) {
     out.type = CommandType::kBrokerPolicy;
     if (!out.correlation_id[0] || !ExtractUintField(json, "revision", out.policy_revision) ||
         !out.policy_revision || !ExtractStringField(json, "mode", out.broker_mode, sizeof(out.broker_mode)) ||
-        (std::strcmp(out.broker_mode, "autonomous") && std::strcmp(out.broker_mode, "reliability"))) {
+        (std::strcmp(out.broker_mode, "autonomous") && std::strcmp(out.broker_mode, "reliability") &&
+         std::strcmp(out.broker_mode, "cloud"))) {
       error = ParseError::kInvalidJson;
       return false;
     }

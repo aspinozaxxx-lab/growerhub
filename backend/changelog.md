@@ -1,6 +1,8 @@
 # Changelog
 
 ## 2026-12-06
+- Fiks blokirovki zaprosa tolko dlya chteniya pri zakrytii zavershyonnogo poliva.
+- Dobavlen upravlyaemyj perehod fermy mezhdu domom i oblakom so sohraneniem ili otzyvom privyazki.
 - V rezhime povyshenija nadezhnosti koordinator peredaet oblaku ogranichennoe pravo na upravlenie. Cikl poliva sohranjaet kljuch i zhdet podtverzhdenija OFF pri smene ispolnitelja.
 
 ## 2026-10-05

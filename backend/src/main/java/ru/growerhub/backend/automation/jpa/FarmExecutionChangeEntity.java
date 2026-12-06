@@ -11,6 +11,7 @@ public class FarmExecutionChangeEntity {
     @Column(nullable = false) public UUID generation;
     @Column(nullable = false) public String mode;
     public long baseRevision;
+    public Boolean keepLink;
     @Column(nullable = false) public String status;
     @Column(nullable = false) public Instant requestedAt;
     @Column(nullable = false) public Instant applyAfter;

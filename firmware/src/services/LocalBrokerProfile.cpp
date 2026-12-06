@@ -70,7 +70,8 @@ bool LocalBrokerProfile::Decode(const char* raw, const char* device_id) {
   const BrokerMode selected = ParseMode(doc["mode"]);
   policy_revision = doc["revision"] | 0u;
   if (selected == BrokerMode::kUnavailable) return false;
-  if (selected != BrokerMode::kCloud) {
+  host[0] = password[0] = ca[0] = '\0';
+  if (selected != BrokerMode::kCloud || doc.containsKey("host")) {
     const char* addr = doc["host"];
     const char* secret = doc["password"];
     const char* root = doc["ca"];
@@ -113,10 +114,10 @@ bool LocalBrokerProfile::Save(StorageService* storage, const char* raw, const ch
   return storage->WriteFileAtomic(kProfile, raw);
 }
 
-bool LocalBrokerProfile::ChangeMode(StorageService* storage, const char* device_id, BrokerMode mode, uint32_t revision) {
+bool LocalBrokerProfile::ChangeMode(StorageService* storage, const char* device_id, BrokerMode mode, uint32_t revision, bool keep_local) {
   if (!storage || !device_id || mode == BrokerMode::kUnavailable) return false;
   DynamicJsonDocument doc(kMaxDocument + 512);
-  if (mode == BrokerMode::kCloud) {
+  if (mode == BrokerMode::kCloud && !keep_local) {
     doc["v"] = 1;
     doc["device_id"] = device_id;
   } else {

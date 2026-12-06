@@ -8,7 +8,7 @@ import { getUiTimeZone } from '../../utils/formatters';
 import { Cloud, ExternalLink, House, Server } from 'lucide-react';
 import './FarmExecutionPanel.css';
 
-const modes = { cloud: 'Облако', reliability: 'Повышение надёжности', autonomous: 'Автономная работа',
+const modes = { cloud: 'Только облако', reliability: 'Повышение надёжности', autonomous: 'Автономная работа',
   observation: 'Наблюдение', handover: 'Передача управления' };
 
 const executors = {
@@ -42,10 +42,15 @@ export default function FarmExecutionPanel({ farmId }) {
   const [error, setError] = useState('');
   const [opened, setOpened] = useState(false);
   const [disconnected, setDisconnected] = useState(false);
+  const [keepLink, setKeepLink] = useState(true);
   const [code, setCode] = useState('');
   const [issued, setIssued] = useState(null);
   const [conflicts, setConflicts] = useState({});
-  useEffect(() => { if (state?.mode === 'autonomous' || state?.mode === 'reliability') setSelected(state.mode); },[state?.mode]);
+  useEffect(() => {
+    if (['cloud','autonomous','reliability'].includes(state?.mode)) setSelected(state.mode);
+    setKeepLink(true);
+    setWhen('');
+  },[state?.mode,farmId]);
   useEffect(() => {
     let current = true;
     let timer;
@@ -78,8 +83,20 @@ export default function FarmExecutionPanel({ farmId }) {
     finally { setBusy(false); }
   };
   const connection = statusError ? 'unknown' : state?.connection;
-  const connectionText=!state?.local && state?.standby && connection==='offline'
+  const connectionText = !state?.local && connection==='offline'
     ? 'Домашнее приложение недоступно' : connections[connection] || connections.unknown;
+  const parked = state?.authority==='cloud' && state.mode==='cloud';
+  const unlinkNow = parked && selected==='cloud' && !keepLink;
+  const managed = !state?.local && ((selected==='cloud' && (!parked || unlinkNow)) || (selected==='reliability' && parked));
+  const options = !state || state.observation ? [] : state.local
+    ? state.authority==='local' ? ['reliability','autonomous'] : []
+    : state.authority==='local' && state.mode!=='autonomous' ? ['reliability','autonomous','cloud']
+      : parked && state.linked ? ['cloud','reliability'] : [];
+  const pending = state?.pending ?? [];
+  const applying = state?.applying ?? [];
+  const emergencyPending = pending.find(change => change.mode==='cloud' && change.keepLink==null);
+  const canApply = !busy && !applying.length && (selected!==state?.mode || unlinkNow) &&
+    (!managed || state?.homeSwitchCapable || unlinkNow);
   const date = state?.lastContact && new Intl.DateTimeFormat(getIntlLocale(), {
     year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
     second: '2-digit', timeZone: getUiTimeZone(),
@@ -89,6 +106,8 @@ export default function FarmExecutionPanel({ farmId }) {
     {(state?.linked || statusError) && <div className="farm-execution__connection">
       <strong className={connection === 'online' ? 'status-ok' : undefined}>{t(connectionText)}</strong>
       {state?.standby && <strong>{t(executors[state.standby.executor] || executors.waiting)}</strong>}
+      {!state?.local && parked && state.linked && <span>{t('Домашнее приложение подключено для обратного перехода. Сценарии выполняет облако.')}</span>}
+      {state?.local && parked && <strong>{t('Сценарии выполняются только в облаке')}</strong>}
       {state?.standby?.lastContact && state.standby.executor !== 'local' && <span>{t('Контакт со службой координатора')} · <time dateTime={state.standby.lastContact}>
         {new Date(state.standby.lastContact).toLocaleTimeString(getIntlLocale(), {timeZone:getUiTimeZone()})}</time></span>}
       {date && <span>{t('Последний контакт')} · <time dateTime={state.lastContact}>{date}</time></span>}
@@ -96,17 +115,18 @@ export default function FarmExecutionPanel({ farmId }) {
         {t('Открыть домашний GrowerHub')} <ExternalLink size={15} aria-hidden="true"/></a>}
     </div>}
     <details onToggle={e => {if(e.target===e.currentTarget)setOpened(e.currentTarget.open);}}>
-    <summary>{t('Режим и настройки')}</summary>
+    <summary>{t('Изменить режим работы')}</summary>
     <div className="farm-execution__body">
     {error && <p role="alert">{error}</p>}
     {state && <>
       {state.observation && <p>{t('Установка получает показания. Команды оборудованию пока отправляет облако.')}</p>}
       {state.local && state.linked && state.authority==='unassigned' && <FarmTransferPanel farmId={farmId}/>}
-      {!state.local && state.mode==='autonomous' && <p>{t('Автономная ферма не принимает команды с сайта. Чтобы возобновить обмен, откройте домашний кабинет. Если сервер потерян, выберите возврат в облако и подтвердите подключение оборудования.')}</p>}
+      {!state.local && state.mode==='autonomous' && <p>{t('Чтобы штатно перейти на облако, сначала включите повышение надёжности в домашнем кабинете. При утрате сервера доступен аварийный возврат.')}</p>}
+      {state.local && parked && <p>{t('Чтобы вернуть управление этому серверу, выберите повышение надёжности на сайте GrowerHub.')}</p>}
       {state.localOnlyBoards?.length > 0 && <p>{t('Эти Grovika работают только с домашним сервером. Для резервной связи добавьте плату в тот же аккаунт на сайте. После возврата в режим повышения надёжности сервер сверит привязку автоматически.')} {state.localOnlyBoards.join(', ')}</p>}
       {!state.local && state.authority==='fenced' && <div><p>{t('Домашний сервер переносит сценарии и подключает устройства.')}</p>
         <Button type="button" disabled={busy} onClick={()=>act(()=>farmExecutionRequest(farmId,'/abort','POST'))}>{t('Отменить передачу управления')}</Button></div>}
-      {!state.local && state.authority==='cloud' && <>
+      {!state.local && state.authority==='cloud' && !state.homeSwitchCapable && <>
         <Button type="button" disabled={busy} onClick={()=>act(async()=>{setIssued(await farmExecutionRequest(farmId,'/code','POST'));})}>
           {t('Получить код подключения')}</Button>
         {issued && <p role="status">{t('Введите этот код на домашнем сервере')} <strong>{issued.code}</strong> · {t('Действует до')} {new Date(issued.expiresAt).toLocaleTimeString()}</p>}
@@ -128,35 +148,57 @@ export default function FarmExecutionPanel({ farmId }) {
           const pairing = await farmExecutionRequest(farmId,'/pair','POST');
           downloadPairing(pairing,farmId);
         })}>{t('Скачать привязку локального сервера')}</Button>}</details>}
-      {!state.observation && state.authority === 'local' && <form onSubmit={e => {
+      {options.length > 0 && <form onSubmit={e => {
         e.preventDefault();
-        act(() => farmExecutionRequest(farmId,'/changes','POST',{ id:crypto.randomUUID(), mode:selected, expectedRevision:state.revision,
-          applyAfter:when ? new Date(when).toISOString() : null }));
+        if (!canApply) return;
+        act(() => farmExecutionRequest(farmId,'/changes','POST',{
+          id:crypto.randomUUID(), mode:selected, expectedRevision:state.revision,
+          applyAfter:when && !unlinkNow ? new Date(when).toISOString() : null,
+          ...(managed ? {keepLink:selected==='reliability' || keepLink} : {})
+        }));
       }}>
         <fieldset><legend>{t('Режим работы')}</legend><div className="farm-execution__options">
-          {['reliability','autonomous',...(!state.local ? ['cloud'] : [])].map(key=>{
+          {options.map(key=>{
             const Icon=key==='autonomous'?House:Cloud;
             return <label className="farm-execution__option" key={key}>
               <input type="radio" name={'execution-'+farmId} value={key} checked={selected===key}
-                disabled={key==='reliability' && (!state.linked || (!state.local && state.mode==='autonomous'))}
+                disabled={key==='reliability' && (!state.linked || parked && !state.homeSwitchCapable)}
                 onChange={()=>setSelected(key)}/><Icon size={18} aria-hidden="true"/>
               <strong>{t(modes[key])}</strong><small>{t(key==='autonomous'?'Управление и настройки остаются в домашней сети.':
-                key==='reliability'?'Сервер выполняет сценарии и обменивается настройками с сайтом.':'Вернуть управление сайту после отключения домашнего сервера.')}</small></label>;
+                key==='reliability'?'Домашний GrowerHub выполняет сценарии и обменивается настройками с сайтом.':'Облако выполняет сценарии. Для Zigbee продолжает работать координатор с облачным коннектором.')}</small></label>;
           })}
         </div></fieldset>
-        <details><summary>{t('Применить позже')}</summary><input aria-label={t('Применить позже')} type="datetime-local" value={when} onChange={e => setWhen(e.target.value)}/></details>
-        <Button type="submit" variant="primary" disabled={busy || selected === state.mode || Boolean(state.applying?.length)}>{t(when?'Запланировать смену режима':'Применить режим')}</Button>
+        {!state.local && state.linked && selected==='cloud' && <fieldset className="farm-execution__link-choice">
+          <legend>{t('Что сделать с домашним подключением')}</legend>
+          <label><input type="radio" name={'cloud-link-'+farmId} checked={keepLink} onChange={()=>setKeepLink(true)}/>
+            <span><strong>{t('Сохранить привязку')}</strong><small>{t('Можно вернуть управление домой с сайта. Для обратного перехода домашнее приложение должно быть включено.')}</small></span></label>
+          <label><input type="radio" name={'cloud-link-'+farmId} checked={!keepLink} onChange={()=>setKeepLink(false)}/>
+            <span><strong>{t('Отвязать домашний сервер')}</strong><small>{t('Доступ прежней установки будет отозван. Для возврата понадобится новое подключение.')}</small></span></label>
+        </fieldset>}
+        {managed && !state.homeSwitchCapable && !unlinkNow && <p>{t('Для штатной передачи обновите домашний GrowerHub и дождитесь его связи с сайтом.')}</p>}
+        {!unlinkNow && <details><summary>{t('Применить позже')}</summary><input aria-label={t('Применить позже')} type="datetime-local" value={when} onChange={e => setWhen(e.target.value)}/></details>}
+        <Button type="submit" variant="primary" disabled={!canApply}>{t(unlinkNow?'Отвязать домашний сервер':when?'Запланировать смену режима':'Применить режим')}</Button>
       </form>}
-      {state.applying?.map(change => <p key={change.id} role="status">{t('Ожидаем подтверждения от оборудования')} · {t(modes[change.mode])}</p>)}
-      {state.pending.map(change => <div className="farm-execution__pending" key={change.id}>{t(modes[change.mode])} · {new Date(change.applyAfter).toLocaleString()} {' '}
+      {applying.map(change => <p key={change.id} role="status">{t(change.keepLink==null?'Ожидаем подтверждения от оборудования':'Передаём управление и сверяем журнал') } · {t(modes[change.mode])}</p>)}
+      {pending.map(change => <div className="farm-execution__pending" key={change.id}>
+        {t(modes[change.mode])} · {new Date(change.applyAfter).toLocaleString()} {' '}
+        {change.keepLink!=null && <p>{t('Передача начнётся, когда домашнее приложение и оборудование готовы и полив завершён.')}</p>}
         <Button type="button" disabled={busy} onClick={() => act(() => farmExecutionRequest(farmId,'/changes/'+change.id,'DELETE'))}>{t('Отменить')}</Button>
-        {!state.local && change.mode === 'cloud' && <>
+      </div>)}
+      {!state.local && (state.authority==='local' || applying.some(c=>c.keepLink!=null)) && <details>
+        <summary>{t('Аварийный возврат в облако')}</summary>
+        <p>{t('Используйте этот вариант, если домашний сервер утрачен. Подключите оборудование к облаку и отключите прежний путь управления.')}</p>
+        {!emergencyPending && <Button type="button" disabled={busy || applying.some(c=>c.keepLink==null)} onClick={() => act(() =>
+          farmExecutionRequest(farmId,'/changes','POST',{id:crypto.randomUUID(),mode:'cloud',expectedRevision:state.revision}))}>
+          {t('Подготовить аварийный возврат')}
+        </Button>}
+        {emergencyPending && <>
           <label><input type="checkbox" checked={disconnected} onChange={e => setDisconnected(e.target.checked)}/>
             {t('Прежний локальный исполнитель отключён от оборудования')}</label>
           <Button type="button" disabled={busy || !disconnected} onClick={() => act(() => farmExecutionRequest(farmId,'/recover','POST',
-            {change:change.id,oldExecutorDisconnected:true}))}>{t('Завершить возврат в облако')}</Button>
+            {change:emergencyPending.id,oldExecutorDisconnected:true}))}>{t('Завершить возврат в облако')}</Button>
         </>}
-      </div>)}
+      </details>}
       {Object.entries(conflicts).map(([path,options])=><div key={path}><p>{t('Обе стороны изменили настройку')} · {path}</p>
         {['local','cloud'].map(side=><Button key={side} type="button" disabled={busy} onClick={()=>act(async()=>{
           setConflicts(await farmExecutionRequest(farmId,'/resolve','POST',{path,useLocal:side==='local',expected:options}));

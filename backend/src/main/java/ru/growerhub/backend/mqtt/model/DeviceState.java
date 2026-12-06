@@ -18,7 +18,8 @@ public record DeviceState(
         @JsonProperty("scenarios") ScenariosState scenarios,
         @JsonProperty("broker_mode") String brokerMode,
         @JsonProperty("broker_route") String brokerRoute,
-        @JsonProperty("broker_policy_revision") Long brokerPolicyRevision
+        @JsonProperty("broker_policy_revision") Long brokerPolicyRevision,
+        @JsonProperty("broker_handoff") Boolean brokerHandoff
 ) {
     // Payload dlya bloka vozduha (DHT22).
     public record AirState(

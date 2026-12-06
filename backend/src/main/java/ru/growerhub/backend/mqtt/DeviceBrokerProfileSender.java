@@ -15,4 +15,9 @@ public class DeviceBrokerProfileSender implements DeviceBrokerProfile.Sender {
         if (mqtt==null) throw new DomainException("conflict","Брокер недоступен");
         mqtt.publishEnrollment(device,profile);
     }
+    @Override public void policy(String device,Map<String,Object> policy) {
+        var mqtt=publisher.getIfAvailable();
+        if (mqtt==null) throw new DomainException("conflict","Брокер недоступен");
+        mqtt.publishCmd(device,policy);
+    }
 }

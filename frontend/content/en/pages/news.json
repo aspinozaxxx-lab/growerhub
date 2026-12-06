@@ -12,6 +12,9 @@
     "article_update": "Guide update"
   },
   "entries": [
+    {"id":"farm-cloud-home-switch","published_at":"2026-12-06","kind":"feature","article_id":"perekluchenie-fermy-oblako-dom"},
+    {"id":"home-watering-completion","published_at":"2026-12-06","kind":"fix","text":"The home activity log now closes completed watering runs from the pump state, freeing the channel for the next run."},
+    {"id":"home-growerhub-mode-guide","published_at":"2026-12-06","kind":"article_update","article_id":"lokalnyy-growerhub-bez-interneta","text":"The Home GrowerHub guide now covers switching to cloud control with or without keeping the link."},
     {"id":"farm-cloud-standby","published_at":"2026-12-06","kind":"feature","article_id":"rezervnoe-upravlenie-fermoy-pri-otkaze-servera"},
     {"id":"home-mqtt-after-reboot","published_at":"2026-12-06","kind":"fix","text":"Grovika can reconnect to the home server after a reboot even when the network address becomes available later than the application."},
     {"id":"home-executor-recovery-guide","published_at":"2026-12-06","kind":"article_update","article_id":"lokalnyy-growerhub-bez-interneta","text":"The home server guide now explains how control returns after a temporary cloud handover."},

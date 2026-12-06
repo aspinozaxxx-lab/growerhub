@@ -56,6 +56,8 @@ With the updated firmware, Grovika sends readings and accepts commands as soon a
 
 A routine that turns a light on at 08:00 uses the home server’s clock. If it resets, correct the date and time zone on that server. A pump stop timer already running on Grovika measures elapsed seconds independently of the calendar. Cloud connections and HTTPS firmware downloads still require valid time.
 
+If the home installation still works, you can [switch the farm to cloud control](/en/articles/switch-between-cloud-and-home-control/) under Zones. Choose whether to keep the link for a later return or revoke the old server’s access.
+
 ## Recover from a home server failure
 
 In reliability mode, the service beside the coordinator can give the cloud temporary control. Lighting and ventilation can continue. New watering requires an execution history and a fresh off report from the pump. The home application synchronizes settings before taking control again. See [how cloud backup works](/en/articles/cloud-backup-when-the-home-application-stops/).

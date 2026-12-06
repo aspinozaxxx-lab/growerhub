@@ -21,8 +21,14 @@ public record DeviceShadowState(
         @JsonProperty("scenarios") ScenariosState scenarios,
         @JsonProperty("broker_mode") String brokerMode,
         @JsonProperty("broker_route") String brokerRoute,
-        @JsonProperty("broker_policy_revision") Long brokerPolicyRevision
+        @JsonProperty("broker_policy_revision") Long brokerPolicyRevision,
+        @JsonProperty("broker_handoff") Boolean brokerHandoff
 ) {
+    public DeviceShadowState(ManualWateringState manual, String firmware, String hardware, Double soilMoisture,
+            Double airTemperature, Double airHumidity, AirState air, SoilState soil, RelayState light, RelayState pump,
+            ScenariosState scenarios,String mode,String route,Long revision) {
+        this(manual,firmware,hardware,soilMoisture,airTemperature,airHumidity,air,soil,light,pump,scenarios,mode,route,revision,null);
+    }
     public DeviceShadowState(ManualWateringState manual, String firmware, String hardware, Double soilMoisture,
             Double airTemperature, Double airHumidity, AirState air, SoilState soil, RelayState light, RelayState pump, ScenariosState scenarios) {
         this(manual,firmware,hardware,soilMoisture,airTemperature,airHumidity,air,soil,light,pump,scenarios,null,null,null);
@@ -90,7 +96,7 @@ public record DeviceShadowState(
     ) {
     }
 
-    public record PumpReport(LocalDateTime receivedAt,String status,String route,Long revision) {}
+    public record PumpReport(LocalDateTime receivedAt,String status,String route,Long revision,Boolean brokerHandoff,String mode) {}
 
     public record RelayState(
             @JsonProperty("status") String status

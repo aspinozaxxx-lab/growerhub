@@ -106,7 +106,7 @@ class MqttService {
   bool IsLocalRoute() const { return route_.UsesLocal(); }
   bool IsFallbackRoute() const { return route_.IsCloudFallback(); }
   uint32_t PolicyRevision() const { return profile_.policy_revision; }
-  bool ApplyLocalPolicy(BrokerMode mode, uint32_t revision);
+  bool ApplyBrokerPolicy(BrokerMode mode, uint32_t revision);
   bool SaveLocalProfile(const char* document);
   bool SelectBrokerMode(BrokerMode mode);
   bool AcceptsInbound(const Core::Event& event) const;
