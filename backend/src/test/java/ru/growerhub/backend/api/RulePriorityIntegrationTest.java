@@ -366,6 +366,78 @@ class RulePriorityIntegrationTest extends IntegrationTestBase {
         verifyNoInteractions(mqtt);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void combinedClimateReturnsDemoFanToBaselineAfterBothReleaseOrders(boolean temperatureEndsFirst) {
+        exhaustClimate("temperature_and_humidity", true);
+        assertThat(automation.getControl(target.id(), owner).policy().baseline()).isEqualTo("OFF");
+        climateFacts(31d, 75d);
+        automation.evaluateDemoOwner(owner.id());
+        driveControls();
+        var both = automation.getControl(target.id(), owner);
+        assertThat(both.reason()).isEqualTo("Температура и влажность требуют обдува");
+        assertThat(both.actualValue()).isEqualTo("ON");
+        assertThat(both.actualConfirmed()).isTrue();
+        int startedCommands = fanCommands.size();
+
+        climateFacts(temperatureEndsFirst ? 24d : 27.5d, temperatureEndsFirst ? 75d : 60d);
+        automation.evaluateDemoOwner(owner.id());
+        driveControls();
+        var remaining = automation.getControl(target.id(), owner);
+        assertThat(remaining.reason()).startsWith(temperatureEndsFirst ? "Влажность воздуха" : "Температура");
+        assertThat(remaining.actualValue()).isEqualTo("ON");
+        assertThat(remaining.actualConfirmed()).isTrue();
+        assertThat(fanCommands).hasSize(startedCommands);
+
+        climateFacts(24d, 60d);
+        automation.evaluateDemoOwner(owner.id());
+        driveControls();
+        var baseline = automation.getControl(target.id(), owner);
+        assertThat(baseline.sourceType()).isEqualTo("baseline");
+        assertThat(baseline.actualValue()).isEqualTo("OFF");
+        assertThat(baseline.actualConfirmed()).isTrue();
+        assertThat(fanCommands).hasSize(startedCommands + 1).last().isEqualTo("OFF");
+        verifyNoInteractions(mqtt);
+    }
+
+    @Test void humidityOnDoesNotSetTemperatureHysteresisInCombinedClimate() {
+        exhaustClimate("temperature_and_humidity", true);
+        climateFacts(24d, 75d);
+        automation.evaluateDemoOwner(owner.id());
+        driveControls();
+        assertThat(current(target)).isEqualTo("ON");
+
+        climateFacts(27.5d, 60d);
+        automation.evaluateDemoOwner(owner.id());
+        driveControls();
+        var baseline = automation.getControl(target.id(), owner);
+        assertThat(baseline.sourceType()).isEqualTo("baseline");
+        assertThat(baseline.actualValue()).isEqualTo("OFF");
+        assertThat(baseline.actualConfirmed()).isTrue();
+        verifyNoInteractions(mqtt);
+    }
+
+    @Test void combinedClimateReleasesToConfiguredOnBaseline() {
+        var policy = automation.getControl(target.id(), owner).policy();
+        automation.setControlPolicy(target.id(),
+                new ru.growerhub.backend.automation.contract.ControlData.Policy(policy.revision(), policy.bindingToken(), "ON", "OFF"), owner);
+        exhaustClimate("temperature_and_humidity", true);
+        climateFacts(31d, 75d);
+        automation.evaluateDemoOwner(owner.id());
+        driveControls();
+        int startedCommands = fanCommands.size();
+
+        climateFacts(24d, 60d);
+        automation.evaluateDemoOwner(owner.id());
+        driveControls();
+        var baseline = automation.getControl(target.id(), owner);
+        assertThat(baseline.sourceType()).isEqualTo("baseline");
+        assertThat(baseline.actualValue()).isEqualTo("ON");
+        assertThat(baseline.actualConfirmed()).isTrue();
+        assertThat(fanCommands).hasSize(startedCommands);
+        verifyNoInteractions(mqtt);
+    }
+
     @Test void exactThirtyMinutePeriodDoesNotRestartWhenHumidityReleasesAfterPulse() {
         humidityClimate(true); climateFacts(24d, 75d); automation.evaluateDemoOwner(owner.id()); driveControls();
         var anchor = clock.instant();
@@ -571,10 +643,13 @@ class RulePriorityIntegrationTest extends IntegrationTestBase {
         return new ResourceBindingRequest(r.role(), r.sourceType(), r.nativeSensorId(), r.nativePumpId(), r.zigbeeCoordinatorId(), r.zigbeeIeeeAddress(), r.zigbeeProperty(), r.commandProperty(), r.onValue(), r.offValue());
     }
     private void humidityClimate(boolean enabled) {
+        exhaustClimate("humidity", enabled);
+    }
+    private void exhaustClimate(String mode, boolean enabled) {
         var configs = currentZone().scenarios();
         automation.replaceGreenhouseScenarios(owner, zone.id(), new SaveScenariosRequest(configs.stream().map(c -> {
             var config = new java.util.LinkedHashMap<>(c.config());
-            if ("BOX_CLIMATE".equals(c.scenarioType())) { config.put("exhaust_mode", "humidity"); config.put("exhaust_humidity_above_percent", 60d); }
+            if ("BOX_CLIMATE".equals(c.scenarioType())) { config.put("exhaust_mode", mode); config.put("exhaust_humidity_above_percent", 60d); }
             return new ScenarioConfigRequest(c.scenarioType(), "BOX_CLIMATE".equals(c.scenarioType()) && enabled, config);
         }).toList()));
     }

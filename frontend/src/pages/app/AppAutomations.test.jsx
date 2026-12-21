@@ -298,6 +298,33 @@ describe('AppAutomations', () => {
       config: { ...scenarioConfig, exhaust_mode: 'humidity', ac_request_above_c: 32, ac_clear_below_c: 29 } }]));
   });
 
+  it('saves both airflow thresholds and shows them in the mobile summary', async () => {
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    const payload = multiOverview();
+    const saved = structuredClone(payload);
+    const expected = { ...scenarioConfig, exhaust_mode: 'temperature_and_humidity', max_c: 30,
+      exhaust_off_below_c: 28, exhaust_humidity_above_percent: 67 };
+    saved.farms[0].greenhouses[0].scenarios[0].config = expected;
+    fetchFarmsOverview.mockResolvedValue(payload);
+    replaceGreenhouseScenarios.mockResolvedValue(saved);
+    render(<MemoryRouter><AppAutomations /></MemoryRouter>);
+    const buttonName = 'Настроить климат: Рассада';
+    fireEvent.click(await screen.findByRole('button', { name: buttonName }));
+    const editor = within(screen.getByRole('dialog'));
+    fireEvent.change(editor.getByLabelText('Обдув по'), { target: { value: 'temperature_and_humidity' } });
+    fireEvent.change(editor.getByLabelText('Включить по температуре выше, °C'), { target: { value: '30' } });
+    fireEvent.change(editor.getByLabelText('Снять запрос по температуре ниже, °C'), { target: { value: '28' } });
+    fireEvent.change(editor.getByLabelText('Обдув при влажности строго выше, %'), { target: { value: '67' } });
+    expect(editor.getByLabelText('Запрос охлаждения выше, °C')).toHaveValue(scenarioConfig.ac_request_above_c);
+    fireEvent.click(editor.getByRole('button', { name: 'Сохранить климат' }));
+    await waitFor(() => expect(replaceGreenhouseScenarios).toHaveBeenCalledWith(2, [{
+      scenario_type: 'BOX_CLIMATE', enabled: true, config: expected,
+    }]));
+    await waitFor(() => expect(screen.getByRole('button', { name: buttonName })).toHaveTextContent('67%'));
+    fireEvent.click(screen.getByRole('button', { name: buttonName }));
+    expect(within(screen.getByRole('dialog')).getByLabelText('Обдув по')).toHaveValue('temperature_and_humidity');
+  });
+
   it('mobilnye paneli sohranyayut chernoviki pri zakrytii i vybere drugoj teplicy', async () => {
     vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
     const payload = multiOverview();

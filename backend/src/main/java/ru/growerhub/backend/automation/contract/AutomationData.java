@@ -31,6 +31,7 @@ public final class AutomationData {
 
     public static final String SCENARIO_ROOM_CLIMATE = "ROOM_CLIMATE";
     public static final String SCENARIO_BOX_CLIMATE = "BOX_CLIMATE";
+    public static final String EXHAUST_MODE_COMBINED = "temperature_and_humidity";
     public static final String SCENARIO_LIGHT_SCHEDULE = "LIGHT_SCHEDULE";
     public static final String SCENARIO_WATERING = "WATERING";
 

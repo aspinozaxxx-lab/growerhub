@@ -93,6 +93,8 @@ function AppAutomations() {
   const end = timeToMinutes(light.end_time);
   const duration = start !== null && end !== null ? lightDuration(start, end) : null;
   const climate = selected ? automation.configFor(selected, CLIMATE) : {};
+  const humidityOnly = climate.exhaust_mode === 'humidity';
+  const combinedAirflow = climate.exhaust_mode === 'temperature_and_humidity';
   const watering = selected ? automation.configFor(selected, WATERING) : {};
   const savedWatering = selected ? automation.scenarioFor(selected, WATERING) : null;
   const wateringRevision = savedWatering ? JSON.stringify([savedWatering.enabled, savedWatering.config]) : '';
@@ -253,9 +255,11 @@ function AppAutomations() {
               </button><ScenarioSwitch greenhouse={selected} type={CLIMATE} automation={automation} /></header>
               <button type="button" className="automations-compact-values automations-compact-values--climate" onClick={() => setEditorType(CLIMATE)}
                 aria-label={t('Настроить климат: {{name}}', { name: selected.name })}>
-                <span><small>{t('Обдув · вкл / выкл')}</small><strong>{climate.exhaust_mode === 'humidity'
-                  ? <>&gt; {display(climate.exhaust_humidity_above_percent)}% · {t('Влажность воздуха')}</>
-                  : <>&gt; {display(climate.max_c)}° / &lt; {display(climate.exhaust_off_below_c)}°</>}</strong></span>
+                <span><small>{t(combinedAirflow ? 'Обдув' : 'Обдув · вкл / выкл')}</small><strong>
+                  {!humidityOnly && <>&gt; {display(climate.max_c)}° / &lt; {display(climate.exhaust_off_below_c)}°</>}
+                  {combinedAirflow && <br />}
+                  {(humidityOnly || combinedAirflow) && <>&gt; {display(climate.exhaust_humidity_above_percent)}% · {t('Влажность воздуха')}</>}
+                </strong></span>
                 <span><small>{t('Охлаждение · запрос / снять')}</small><strong>&gt; {display(climate.ac_request_above_c)}° / &lt; {display(climate.ac_clear_below_c)}°</strong></span>
               </button>
               <SettingsState greenhouse={selected} type={CLIMATE} automation={automation} pendingOnly />

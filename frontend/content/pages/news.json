@@ -12,6 +12,7 @@
     "article_update": "Обновление статьи"
   },
   "entries": [
+    {"id":"combined-climate-airflow","published_at":"2026-12-21","kind":"feature","article_id":"obduv-po-temperature-i-vlazhnosti"},
     {"id":"farm-cloud-home-switch","published_at":"2026-12-06","kind":"feature","article_id":"perekluchenie-fermy-oblako-dom"},
     {"id":"grovika-broker-handoff-finish","published_at":"2026-12-06","kind":"fix","text":"Grovika завершает смену MQTT-сервера при переключении фермы между облаком и домом."},
     {"id":"home-watering-completion","published_at":"2026-12-06","kind":"fix","text":"Журнал домашней фермы снова закрывает завершённые поливы по состоянию насоса, освобождая канал для следующего запуска."},

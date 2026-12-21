@@ -9,22 +9,31 @@ const CLIMATE_FIELD_DEFINITIONS = [
 ];
 
 export function ClimateScenarioFields({ config, onChange, readiness, runtime }) {
-  const humidityMode = config?.exhaust_mode === 'humidity';
+  const humidityOnly = config?.exhaust_mode === 'humidity';
+  const combined = config?.exhaust_mode === 'temperature_and_humidity';
+  const usesHumidity = humidityOnly || combined;
+  const combinedLabels = {
+    max_c: 'Включить по температуре выше, °C',
+    exhaust_off_below_c: 'Снять запрос по температуре ниже, °C',
+  };
   return (
     <div className="climate-settings-fields">
-      <label><span>{translateApp('Обдув по')}</span><select value={humidityMode ? 'humidity' : 'temperature'} onChange={event => onChange('exhaust_mode', event.target.value)}>
-        <option value="temperature">{translateApp('Температуре')}</option><option value="humidity">{translateApp('Влажности воздуха')}</option>
+      <label><span>{translateApp('Обдув по')}</span><select value={usesHumidity ? config.exhaust_mode : 'temperature'} onChange={event => onChange('exhaust_mode', event.target.value)}>
+        <option value="temperature">{translateApp('Температуре')}</option>
+        <option value="humidity">{translateApp('Влажности воздуха')}</option>
+        <option value="temperature_and_humidity">{translateApp('Температуре и влажности')}</option>
       </select></label>
-      {humidityMode && <label><span>{translateApp('Обдув при влажности строго выше, %')}</span><input type="number" min="0" max="100" step="0.1"
+      {usesHumidity && <label><span>{translateApp('Обдув при влажности строго выше, %')}</span><input type="number" min="0" max="100" step="0.1"
         value={config?.exhaust_humidity_above_percent ?? 60} onChange={event => onChange('exhaust_humidity_above_percent', event.target.value === '' ? '' : Number(event.target.value))} /></label>}
-      {humidityMode && <p>{translateApp('Обдув по влажности работает независимо от света. При снижении до порога он снимает только свой запрос. Температурный запрос охлаждения продолжает работать отдельно.')}</p>}
-      {humidityMode && [['EXHAUST_SWITCH', 'Обдув', 'exhaust_unavailable_reason'], ['COOLING_REQUEST', 'Охлаждение', 'cooling_unavailable_reason']].map(([output, label, key]) => {
+      {humidityOnly && <p>{translateApp('Обдув по влажности работает независимо от света. При снижении до порога он снимает только свой запрос. Температурный запрос охлаждения продолжает работать отдельно.')}</p>}
+      {combined && <p>{translateApp('Вентилятор работает, пока температура или влажность требует обдува. После снятия обоих запросов действует базовое состояние, если нет других активных запросов.')}</p>}
+      {usesHumidity && [['EXHAUST_SWITCH', 'Обдув', 'exhaust_unavailable_reason'], ['COOLING_REQUEST', 'Охлаждение', 'cooling_unavailable_reason']].map(([output, label, key]) => {
         const reason = readiness?.outputs?.[output]?.reason || runtime?.[key];
         return reason ? <p key={output} role="status">{translateApp(label)}: {translateApp(reason)}</p> : null;
       })}
-      {CLIMATE_FIELD_DEFINITIONS.filter(([field]) => !humidityMode || field.startsWith('ac_')).map(([field, label]) => (
+      {CLIMATE_FIELD_DEFINITIONS.filter(([field]) => !humidityOnly || field.startsWith('ac_')).map(([field, label]) => (
         <label key={field}>
-          <span>{translateApp(label)}</span>
+          <span>{translateApp((combined && combinedLabels[field]) || label)}</span>
           <input
             type="number"
             step="0.1"

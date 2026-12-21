@@ -2683,9 +2683,10 @@ public class AutomationFacade {
     }
 
     private void validateBoxClimateConfig(Map<String, Object> cfg) {
-        if (!Set.of("temperature", "humidity").contains(Objects.toString(cfg.get("exhaust_mode"), "temperature")))
+        String exhaustMode = Objects.toString(cfg.get("exhaust_mode"), "temperature");
+        if (!Set.of("temperature", "humidity", AutomationData.EXHAUST_MODE_COMBINED).contains(exhaustMode))
             throw new DomainException("bad_request", "Выберите источник управления обдувом");
-        if ("humidity".equals(cfg.get("exhaust_mode"))) {
+        if (!"temperature".equals(exhaustMode)) {
             double humidity = requiredFiniteNumber(cfg, "exhaust_humidity_above_percent");
             if (humidity < 0 || humidity > 100) throw new DomainException("bad_request", "Порог влажности должен быть от 0 до 100%");
         }
@@ -2806,8 +2807,9 @@ public class AutomationFacade {
             return;
         }
         Map<String, Object> cfg = configMap(config, AutomationData.SCENARIO_BOX_CLIMATE);
-        if ("humidity".equals(cfg.get("exhaust_mode"))) {
-            evaluateHumidityClimate(box, catalog, config, state, runtime, cfg, now);
+        String exhaustMode = Objects.toString(cfg.get("exhaust_mode"), "temperature");
+        if ("humidity".equals(exhaustMode) || AutomationData.EXHAUST_MODE_COMBINED.equals(exhaustMode)) {
+            evaluateClimateWithHumidity(box, catalog, state, runtime, cfg, exhaustMode, now);
             return;
         }
         runtime.remove("exhaust_unavailable_reason");
@@ -2855,11 +2857,18 @@ public class AutomationFacade {
                     AutomationData.SCOPE_BOX, box.getId(), "Температура " + value + " °C", now, null);
             runtime.put("exhaust_desired_state", "OFF");
         } else {
-            Object prior = runtime.get("exhaust_desired_state");
-            if (prior != null) sendSwitchIfNeeded(exhaustBinding, "ON".equals(prior), catalog, AutomationData.SCENARIO_BOX_CLIMATE,
-                    AutomationData.SCOPE_BOX, box.getId(), "Сохраняется выбранное климатом состояние в зоне гистерезиса", now, null);
+            Boolean prior = previousTemperatureExhaustDemand(runtime);
+            if (prior != null) {
+                sendSwitchIfNeeded(exhaustBinding, prior, catalog, AutomationData.SCENARIO_BOX_CLIMATE,
+                        AutomationData.SCOPE_BOX, box.getId(), "Сохраняется выбранное климатом состояние в зоне гистерезиса", now, null);
+                runtime.put("exhaust_desired_state", prior ? "ON" : "OFF");
+            } else {
+                runtime.remove("exhaust_desired_state");
+            }
         }
 
+        runtime.put("exhaust_mode", "temperature");
+        runtime.remove("exhaust_temperature_demand");
         boolean acRequest = evaluateBoxCooling(box, catalog, state, runtime, cfg, value, now);
         runtime.remove("last_temperature");
         runtime.remove("last_temperature_at");
@@ -2900,24 +2909,60 @@ public class AutomationFacade {
         return acRequest;
     }
 
-    private void evaluateHumidityClimate(AutomationBoxEntity box, Catalog catalog, AutomationScenarioConfigEntity config,
-            AutomationScenarioStateEntity state, Map<String, Object> runtime, Map<String, Object> cfg, LocalDateTime now) {
+    private Boolean previousTemperatureExhaustDemand(Map<String, Object> runtime) {
+        String previousMode = Objects.toString(runtime.get("exhaust_mode"), "temperature");
+        if (AutomationData.EXHAUST_MODE_COMBINED.equals(previousMode)) {
+            return runtime.get("exhaust_temperature_demand") instanceof Boolean value ? value : null;
+        }
+        if (!"temperature".equals(previousMode)) return null;
+        return switch (Objects.toString(runtime.get("exhaust_desired_state"), "")) {
+            case "ON" -> true;
+            case "OFF" -> false;
+            default -> null;
+        };
+    }
+
+    private void evaluateClimateWithHumidity(AutomationBoxEntity box, Catalog catalog, AutomationScenarioStateEntity state,
+            Map<String, Object> runtime, Map<String, Object> cfg, String exhaustMode, LocalDateTime now) {
         var owner = new AuthenticatedUser(box.getRoom().getUserId(), userFacade.isDemoOwner(box.getRoom().getUserId()) ? "demo" : "user");
         var fan = resource(AutomationData.SCOPE_BOX, box.getId(), AutomationData.ROLE_EXHAUST_SWITCH);
         var humidityBinding = resource(AutomationData.SCOPE_BOX, box.getId(), AutomationData.ROLE_AIR_HUMIDITY_SENSOR);
         var temperatureBinding = resource(AutomationData.SCOPE_BOX, box.getId(), AutomationData.ROLE_AIR_TEMPERATURE_SENSOR);
         var humidity = climateObservation(humidityBinding, catalog, owner, now);
         var temperature = climateObservation(temperatureBinding, catalog, owner, now);
-        String fanIssue = !resolveResourceStatus(fan, catalog).ready() ? "Нужен переключатель обдува"
-                : humidity == null || humidity.value() < 0 || humidity.value() > 100 ? "Нет актуальной влажности воздуха" : null;
+        boolean combined = AutomationData.EXHAUST_MODE_COMBINED.equals(exhaustMode);
+        boolean humidityAvailable = humidity != null && humidity.value() >= 0 && humidity.value() <= 100;
+        double humidityThreshold = number(cfg.get("exhaust_humidity_above_percent"), 60.0);
+        boolean humidityDemand = humidityAvailable && humidity.value() > humidityThreshold;
+        Boolean temperatureDemand = combined ? previousTemperatureExhaustDemand(runtime) : null;
+        if (combined && temperature != null) {
+            double value = temperature.value();
+            if (value > number(cfg.get("max_c"), 28.0)) temperatureDemand = true;
+            else if (value < number(cfg.get("exhaust_off_below_c"), 27.0)) temperatureDemand = false;
+        }
+        if (temperatureDemand == null) runtime.remove("exhaust_temperature_demand");
+        else runtime.put("exhaust_temperature_demand", temperatureDemand);
+        boolean freshTemperatureDemand = temperature != null && Boolean.TRUE.equals(temperatureDemand);
+        boolean exhaustRequested = humidityDemand || freshTemperatureDemand;
+        String fanIssue = null;
+        if (!resolveResourceStatus(fan, catalog).ready()) fanIssue = "Нужен переключатель обдува";
+        else if (!exhaustRequested) {
+            if (!humidityAvailable) fanIssue = "Нет актуальной влажности воздуха";
+            else if (combined && temperature == null) fanIssue = "Нет актуальной температуры теплицы";
+        }
         String sourceId = AutomationData.SCOPE_BOX + ":" + box.getId() + ":" + AutomationData.SCENARIO_BOX_CLIMATE;
-        if (fanIssue == null && humidity.value() > number(cfg.get("exhaust_humidity_above_percent"), 60.0)) {
+        if (fanIssue == null && exhaustRequested) {
+            String reason;
+            if (humidityDemand && freshTemperatureDemand) reason = "Температура и влажность требуют обдува";
+            else if (freshTemperatureDemand) reason = "Температура " + temperature.value() + " °C";
+            else reason = "Влажность воздуха " + humidity.value() + "% выше порога " + cfg.get("exhaust_humidity_above_percent") + "%";
             sendSwitchIfNeeded(fan, true, catalog, AutomationData.SCENARIO_BOX_CLIMATE, AutomationData.SCOPE_BOX, box.getId(),
-                    "Влажность воздуха " + humidity.value() + "% выше порога " + cfg.get("exhaust_humidity_above_percent") + "%", now, null);
+                    reason, now, null);
             runtime.put("exhaust_desired_state", "ON");
         } else {
-            controls.releaseScenario(fan == null ? null : fan.getId(), owner, sourceId,
-                    fanIssue == null ? "Влажность не выше порога, требование обдува снято" : fanIssue);
+            String released = combined ? "Температура и влажность не требуют обдува"
+                    : "Влажность не выше порога, требование обдува снято";
+            controls.releaseScenario(fan == null ? null : fan.getId(), owner, sourceId, fanIssue == null ? released : fanIssue);
             runtime.put("exhaust_desired_state", "RELEASED");
         }
         if (fanIssue == null) runtime.remove("exhaust_unavailable_reason"); else runtime.put("exhaust_unavailable_reason", fanIssue);
@@ -2933,7 +2978,7 @@ public class AutomationFacade {
             controls.releaseScenario(localAc == null ? null : localAc.getId(), owner, sourceId, "Нет актуальной температуры теплицы");
             updateAcControlRuntime(runtime, AC_PHASE_UNAVAILABLE, acRequest ? "ON" : "OFF", acRequest ? 1 : 0, null);
         }
-        runtime.put("exhaust_mode", "humidity");
+        runtime.put("exhaust_mode", exhaustMode);
         state.setRuntimeJson(writeJson(runtime));
         boolean anyInput = fanIssue == null || temperature != null;
         markState(state, anyInput ? "active" : "stale", anyInput ? null : fanIssue, acRequest, now);
@@ -3578,11 +3623,16 @@ public class AutomationFacade {
                 catalog
         );
         var config = configFor(AutomationData.SCOPE_BOX, boxId, AutomationData.SCENARIO_BOX_CLIMATE);
-        if (config != null && "humidity".equals(configMap(config, AutomationData.SCENARIO_BOX_CLIMATE).get("exhaust_mode"))) {
+        var exhaustMode = config == null ? null : configMap(config, AutomationData.SCENARIO_BOX_CLIMATE).get("exhaust_mode");
+        boolean combined = AutomationData.EXHAUST_MODE_COMBINED.equals(exhaustMode);
+        if ("humidity".equals(exhaustMode) || combined) {
             boolean humidity = resolveResourceStatus(resource(AutomationData.SCOPE_BOX, boxId, AutomationData.ROLE_AIR_HUMIDITY_SENSOR), catalog).ready();
             boolean exhaust = resolveResourceStatus(resource(AutomationData.SCOPE_BOX, boxId, AutomationData.ROLE_EXHAUST_SWITCH), catalog).ready();
-            var fan = new AutomationData.Readiness(humidity && exhaust, !humidity ? "Нужен датчик влажности воздуха" : !exhaust ? "Нужен переключатель обдува" : null,
-                    List.of(AutomationData.ROLE_AIR_HUMIDITY_SENSOR, AutomationData.ROLE_EXHAUST_SWITCH));
+            boolean inputReady = humidity || combined && temperature.ready();
+            var fanRoles = combined ? List.of(AutomationData.ROLE_AIR_TEMPERATURE_SENSOR, AutomationData.ROLE_AIR_HUMIDITY_SENSOR, AutomationData.ROLE_EXHAUST_SWITCH)
+                    : List.of(AutomationData.ROLE_AIR_HUMIDITY_SENSOR, AutomationData.ROLE_EXHAUST_SWITCH);
+            String inputIssue = combined ? "Нужен датчик температуры или влажности воздуха" : "Нужен датчик влажности воздуха";
+            var fan = new AutomationData.Readiness(inputReady && exhaust, !inputReady ? inputIssue : !exhaust ? "Нужен переключатель обдува" : null, fanRoles);
             var cooling = new AutomationData.Readiness(temperature.ready(), temperature.ready() ? null : "Нужен датчик температуры воздуха", roles);
             return new AutomationData.Readiness(fan.ready() || cooling.ready(), fan.ready() || cooling.ready() ? null : fan.reason(),
                     List.of(AutomationData.ROLE_AIR_HUMIDITY_SENSOR, AutomationData.ROLE_AIR_TEMPERATURE_SENSOR),

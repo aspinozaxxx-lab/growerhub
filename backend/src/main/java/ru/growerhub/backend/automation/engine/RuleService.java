@@ -11,6 +11,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import ru.growerhub.backend.automation.AutomationFacade;
+import ru.growerhub.backend.automation.contract.AutomationData;
 import ru.growerhub.backend.automation.contract.AutomationData.*;
 import ru.growerhub.backend.automation.contract.RuleData.*;
 import ru.growerhub.backend.automation.contract.ControlData;
@@ -360,7 +361,9 @@ public class RuleService {
     }
 
     private String fixedInputIssue(ScenarioConfig config, ScenarioState state, FarmsOverview farms, ResourceBinding resource) {
-        if ("BOX_CLIMATE".equals(config.scenarioType()) && "humidity".equals(config.config().get("exhaust_mode"))) {
+        Object exhaustMode = config.config().get("exhaust_mode");
+        if ("BOX_CLIMATE".equals(config.scenarioType())
+                && ("humidity".equals(exhaustMode) || AutomationData.EXHAUST_MODE_COMBINED.equals(exhaustMode))) {
             var zone = farms.farms().stream().flatMap(f -> f.greenhouses().stream()).filter(g -> g.id().equals(config.scopeId())).findFirst().orElse(null);
             boolean fan = "EXHAUST_SWITCH".equals(resource.role());
             boolean thermalConfigured = zone != null && zone.slots().stream().anyMatch(r -> Set.of("AIR_TEMPERATURE_SENSOR", "AC_SWITCH").contains(r.role()))
