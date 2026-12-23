@@ -28,9 +28,7 @@
 #include <esp_heap_caps.h>
 #include "esp_wifi.h"
 #endif
-#if defined(GH_HW_PROFILE_ESP32C3_SUPERMINI)
 #include "esp_wifi_types.h"
-#endif
 #endif
 
 namespace Services {
@@ -38,7 +36,7 @@ namespace Services {
 static const uint32_t kStaAttemptIntervalMs = 5000;
 static const char* kApPassword = "grovika123";
 
-#if defined(ARDUINO) && defined(GH_HW_PROFILE_ESP32C3_SUPERMINI)
+#if defined(ARDUINO)
 static const char* WifiReasonName(uint8_t reason) {
   switch (reason) {
     case WIFI_REASON_UNSPECIFIED:
@@ -353,7 +351,7 @@ void WiFiService::Init(Core::Context& ctx) {
   last_status_ = -1;
   ap_started_ = false;
   last_attempt_ssid_[0] = '\0';
-#if defined(ARDUINO) && defined(GH_HW_PROFILE_ESP32C3_SUPERMINI)
+#if defined(ARDUINO)
   static bool events_bound = false;
   if (!events_bound) {
     WiFi.onEvent(WiFiLogEvent);

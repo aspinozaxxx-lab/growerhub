@@ -2,6 +2,7 @@
 - fix(relay): nezavisimaya ot osnovnogo cikla otsechka po vremeni i zavisaniyu, konechnyi impuls RMT na esp32dev.
 - fix(ota): podtverzhdenie obraza posle proverki taymera i MQTTS, zapret starta vo vremya obnovleniya.
 - diag(pump): poslednii impuls i sboy dostupny lokalno cherez /diagnostics i GH DIAG.
+- fix(diag): registraciya prichiny razryva Wi-Fi na esp32dev i esp32c3_supermini.
 
 ## 2026-11-30
 - fix(ota): sutocnyj nomer reliza odinakov v raznyh chasovyh pojasah sborshchikov.

@@ -12,7 +12,7 @@
     "article_update": "Guide update"
   },
   "entries": [
-    {"id":"grovika-pump-cutoff","published_at":"2026-12-23","kind":"fix","text":"A Grovika firmware build is ready for testing. An additional timer cuts the pump relay signal if the main program stalls during watering. The board keeps a local record to help diagnose the problem."},
+    {"id":"grovika-pump-cutoff","published_at":"2026-12-23","kind":"fix","text":"A Grovika firmware build is ready for testing. An additional timer cuts the pump control signal if the main program stalls during watering. The board records watering events and Wi-Fi disconnect reasons to help diagnose the problem."},
     {"id":"combined-climate-airflow","published_at":"2026-12-21","kind":"feature","article_id":"obduv-po-temperature-i-vlazhnosti"},
     {"id":"farm-cloud-home-switch","published_at":"2026-12-06","kind":"feature","article_id":"perekluchenie-fermy-oblako-dom"},
     {"id":"grovika-broker-handoff-finish","published_at":"2026-12-06","kind":"fix","text":"Grovika completes the MQTT server change when the farm switches between cloud and home control."},
