@@ -52,6 +52,7 @@ class OtaModule : public Core::Module {
    * @param now_ms Tekuschee vremya v millisekundah.
    */
   void MarkPending(uint32_t now_ms);
+  bool BlocksPump() const;
 
   /**
    * Zagruzhaet i ustanavlivaet OTA po proverennoy komande.

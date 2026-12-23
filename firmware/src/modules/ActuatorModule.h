@@ -10,9 +10,11 @@
 #include <cstdint>
 #include "core/Module.h"
 #include "drivers/relay/Relay.h"
+#include "drivers/relay/TimedRelay.h"
 
 namespace Services {
 class TimeService;
+class PumpDiagnostics;
 }
 
 namespace Modules {
@@ -64,6 +66,10 @@ class ActuatorModule : public Core::Module {
    * Proveryaet, rabotaet li nasos.
    */
   bool IsPumpRunning() const;
+  bool GuardReady() const;
+#if defined(UNIT_TEST)
+  Drivers::TimedRelay& RelayForTests() { return pump_relay_; }
+#endif
   /**
    * Proveryaet, vklyuchen li svet.
    */
@@ -86,9 +92,8 @@ class ActuatorModule : public Core::Module {
    * Vozvrashaet unix ms dlya sobytiya ili 0, esli vremeni net.
    */
   uint64_t GetEventTimestampMs() const;
-  static uint32_t GetNowMs();
-
-  Drivers::Relay pump_relay_;
+  Drivers::TimedRelay pump_relay_;
+  Services::PumpDiagnostics* diagnostics_ = nullptr;
   Drivers::Relay light_relay_;
   Core::EventQueue* event_queue_ = nullptr;
   // Ukazatel na servis vremeni.
@@ -96,8 +101,6 @@ class ActuatorModule : public Core::Module {
 
   bool manual_active_ = false;
   uint32_t manual_duration_s_ = 0;
-  uint32_t manual_start_ms_ = 0;
-  bool manual_timer_started_ = false;
   uint32_t max_runtime_ms_ = 0;
 
   char manual_correlation_id_[64];

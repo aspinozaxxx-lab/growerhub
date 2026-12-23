@@ -57,6 +57,8 @@ class WebConfigService {
  // Ukazatel na MQTT servis.
  MqttService* mqtt_ = nullptr;
  TimeService* time_ = nullptr;
+ PumpDiagnostics* diagnostics_ = nullptr;
+ Modules::ActuatorModule* actuator_ = nullptr;
  WiFiNetworkList wifi_list_{};
  char wifi_json_buf_[kWifiJsonBufferSize] = {};
 #if defined(ARDUINO)

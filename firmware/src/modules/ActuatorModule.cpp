@@ -14,6 +14,7 @@
 #include "core/Context.h"
 #include "core/EventQueue.h"
 #include "services/TimeService.h"
+#include "services/PumpDiagnostics.h"
 #include "util/Logger.h"
 
 #if defined(ARDUINO)
@@ -26,6 +27,7 @@ void ActuatorModule::Init(Core::Context& ctx) {
   const Config::HardwareProfile& profile = ctx.hardware ? *ctx.hardware : Config::GetHardwareProfile();
 
   max_runtime_ms_ = profile.pump_max_runtime_ms;
+  diagnostics_ = ctx.pump_diagnostics;
   pump_relay_.Init(profile.pins.pump_relay_pin, profile.pins.pump_relay_inverted);
   light_relay_.Init(profile.pins.light_relay_pin, profile.pins.light_relay_inverted);
   event_queue_ = ctx.event_queue;
@@ -47,40 +49,36 @@ void ActuatorModule::OnTick(Core::Context& ctx, uint32_t now_ms) {
     return;
   }
 
-  if (!manual_timer_started_) {
-    manual_start_ms_ = now_ms;
-    manual_timer_started_ = true;
-  }
-
-  const uint64_t elapsed = static_cast<uint64_t>(now_ms - manual_start_ms_);
-  const uint64_t requested_ms = static_cast<uint64_t>(manual_duration_s_) * 1000ULL;
-  uint64_t limit_ms = requested_ms;
-  if (max_runtime_ms_ > 0 && (limit_ms == 0 || static_cast<uint64_t>(max_runtime_ms_) < limit_ms)) {
-    limit_ms = max_runtime_ms_;
-  }
-
-  if (limit_ms > 0 && elapsed >= limit_ms) {
+  if (pump_relay_.Refresh(now_ms) != Drivers::TimedRelay::State::On) {
     StopPumpInternal();
   }
 }
 
+bool ActuatorModule::GuardReady() const {
+#if defined(ARDUINO)
+  if (!diagnostics_) return false;
+#endif
+  return max_runtime_ms_ && max_runtime_ms_ <= Drivers::TimedRelay::kMaxMs &&
+         pump_relay_.Ready() && (!diagnostics_ || diagnostics_->Healthy());
+}
+
 bool ActuatorModule::StartPump(uint32_t duration_s, const char* correlation_id) {
-  if (manual_active_ || duration_s == 0) {
+  if (manual_active_ || !duration_s || !GuardReady() || !correlation_id || !*correlation_id ||
+      std::strlen(correlation_id) >= sizeof(manual_correlation_id_)) {
     return false;
   }
 
-  pump_relay_.Set(true);
-  manual_active_ = true;
-  manual_duration_s_ = duration_s;
-  manual_start_ms_ = 0;
-  manual_timer_started_ = false;
-
-  if (correlation_id) {
-    std::strncpy(manual_correlation_id_, correlation_id, sizeof(manual_correlation_id_) - 1);
-    manual_correlation_id_[sizeof(manual_correlation_id_) - 1] = '\0';
-  } else {
-    manual_correlation_id_[0] = '\0';
+  const uint64_t requested = static_cast<uint64_t>(duration_s) * 1000;
+  const uint32_t limit = requested > max_runtime_ms_ ? max_runtime_ms_ : static_cast<uint32_t>(requested);
+  if (diagnostics_ && !diagnostics_->Begin(correlation_id, limit, GetEventTimestampMs())) return false;
+  if (!pump_relay_.Pulse(limit)) {
+    if (diagnostics_) diagnostics_->Finish(Services::PumpDiagnostics::End::Fault);
+    return false;
   }
+  if (diagnostics_) diagnostics_->Mark(Services::PumpDiagnostics::Stage::Output);
+  manual_active_ = true;
+  manual_duration_s_ = (limit + 999) / 1000;
+  std::strcpy(manual_correlation_id_, correlation_id);
 
   manual_started_at_[0] = '\0';
   if (time_) {
@@ -105,6 +103,10 @@ bool ActuatorModule::StartPump(uint32_t duration_s, const char* correlation_id) 
     event_queue_->Push(event);
   }
 
+  if (!pump_relay_.Running()) {
+    StopPumpInternal();
+    return false;
+  }
   return true;
 }
 
@@ -114,7 +116,7 @@ void ActuatorModule::StopPump(const char* correlation_id) {
 }
 
 bool ActuatorModule::IsPumpRunning() const {
-  return manual_active_ && pump_relay_.Get();
+  return manual_active_ && pump_relay_.Running();
 }
 
 bool ActuatorModule::IsLightOn() const {
@@ -127,7 +129,7 @@ void ActuatorModule::SetLight(bool on) {
 
 ManualWateringState ActuatorModule::GetManualWateringState() const {
   ManualWateringState state{};
-  state.active = manual_active_;
+  state.active = IsPumpRunning();
   state.duration_s = manual_duration_s_;
   state.started_at = manual_started_at_;
   state.correlation_id = manual_correlation_id_;
@@ -137,23 +139,21 @@ ManualWateringState ActuatorModule::GetManualWateringState() const {
 void ActuatorModule::ResetManualState() {
   manual_active_ = false;
   manual_duration_s_ = 0;
-  manual_start_ms_ = 0;
-  manual_timer_started_ = false;
   manual_correlation_id_[0] = '\0';
   manual_started_at_[0] = '\0';
-  pump_relay_.Set(false);
 }
 
 void ActuatorModule::StopPumpInternal() {
-  const bool was_running = manual_active_ && pump_relay_.Get();
-
-  pump_relay_.Set(false);
-  manual_active_ = false;
-  manual_duration_s_ = 0;
-  manual_start_ms_ = 0;
-  manual_timer_started_ = false;
-  manual_correlation_id_[0] = '\0';
-  manual_started_at_[0] = '\0';
+  using State = Drivers::TimedRelay::State;
+  using End = Services::PumpDiagnostics::End;
+  const State reason = pump_relay_.Stop();
+  const bool was_running = manual_active_;
+  ResetManualState();
+  if (was_running && diagnostics_) {
+    diagnostics_->Finish(reason == State::Deadline ? End::Deadline :
+                         reason == State::Stalled ? End::Stalled :
+                         reason == State::On ? End::Stopped : End::Fault, pump_relay_.CutAfterMs());
+  }
 
   if (was_running && event_queue_) {
     Core::Event event{};
@@ -172,16 +172,6 @@ uint64_t ActuatorModule::GetEventTimestampMs() const {
     return 0;
   }
   return unix_ms;
-}
-
-uint32_t ActuatorModule::GetNowMs() {
-#if defined(ARDUINO)
-  return millis();
-#else
-  static uint32_t fake_now = 0;
-  fake_now += 1;
-  return fake_now;
-#endif
 }
 
 }

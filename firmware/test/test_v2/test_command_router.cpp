@@ -138,7 +138,8 @@ void test_pump_stop_command_after_start() {
   TEST_ASSERT_TRUE(actuator.IsPumpRunning());
   TEST_ASSERT_EQUAL_INT(1, g_capture.count);
 
-  actuator.OnTick(ctx, 30000);
+  // Do ruchnoi ostanovki osnovnoi cikl rabotaet normalno.
+  for (uint32_t t = 1000; t <= 30000; t += 1000) actuator.OnTick(ctx, t);
   TEST_ASSERT_TRUE(actuator.IsPumpRunning());
 
   Core::Event stop{};

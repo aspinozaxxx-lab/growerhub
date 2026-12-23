@@ -100,7 +100,7 @@ bool StateModule::PublishState(bool retained) {
   payload += ",\"broker_route\":\"" + std::string(mqtt_->IsLocalRoute() ? "local" : "cloud") + "\"";
   payload += ",\"broker_policy_revision\":" + std::to_string(mqtt_->PolicyRevision());
   payload += ",\"broker_handoff\":true";
-  payload += ",\"pump\":{\"status\":\"" + std::string(actuator_->IsPumpRunning() ? "on" : "off") + "\"}";
+  payload += ",\"pump\":{\"status\":\"" + std::string(manual.active ? "on" : "off") + "\"}";
   payload += ",\"light\":{\"status\":\"" + std::string(actuator_->IsLightOn() ? "on" : "off") + "\"}";
 
   Modules::SensorHubModule::DhtReading dht{};

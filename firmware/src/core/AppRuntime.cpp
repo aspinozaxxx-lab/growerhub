@@ -82,6 +82,7 @@ void AppRuntime::Init() {
   context_.mqtt = &mqtt_service_;
   
   context_.storage = &storage_service_;
+  context_.pump_diagnostics = &pump_diagnostics_;
   context_.time = &time_service_;
   context_.actuator = &actuator_module_;
   context_.sensor_hub = &sensor_hub_module_;
@@ -112,6 +113,8 @@ void AppRuntime::Init() {
 }
 
 void AppRuntime::Tick() {
+  using Stage = Services::PumpDiagnostics::Stage;
+  pump_diagnostics_.Mark(Stage::Mqtt);
   mqtt_service_.Loop();
 
   uint32_t now_ms = 0;
@@ -123,17 +126,21 @@ void AppRuntime::Tick() {
   now_ms = fake_now_ms;
 #endif
 
+  pump_diagnostics_.Mark(Stage::Network);
   scheduler_.Tick(context_, now_ms);
   time_service_.Loop(context_, now_ms);
 
   wifi_service_.Loop(context_, now_ms);
+  pump_diagnostics_.Mark(Stage::Web);
   web_config_service_.Loop(context_);
 
+  pump_diagnostics_.Mark(Stage::Command);
   Event event;
   while (event_queue_.Pop(event)) {
     DispatchEvent(event);
   }
 
+  pump_diagnostics_.Mark(Stage::Modules);
   for (size_t i = 0; i < modules_.size(); ++i) {
     if (modules_[i] != nullptr) {
       modules_[i]->OnTick(context_, now_ms);
@@ -141,11 +148,13 @@ void AppRuntime::Tick() {
   }
 
   // Povtornyi loop ne daet obrabotke modulei otlozhit vhodjashchuyu stop-komandu.
+  pump_diagnostics_.Mark(Stage::Mqtt);
   mqtt_service_.Loop();
 }
 
 void AppRuntime::InitServices() {
   storage_service_.Init(context_);
+  pump_diagnostics_.Init(storage_service_);
   mqtt_service_.Init(context_);
   time_service_.Init(context_);
   wifi_service_.Init(context_);

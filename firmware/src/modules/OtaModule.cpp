@@ -46,6 +46,12 @@ void OtaModule::Init(Core::Context& ctx) {
 #endif
   rollback_.Init(ctx.storage);
   rollback_.SetRollbackHandler(&RollbackHandler);
+#if defined(ARDUINO)
+  esp_ota_img_states_t image;
+  if (!rollback_.IsPending() &&
+      esp_ota_get_state_partition(esp_ota_get_running_partition(), &image) == ESP_OK &&
+      image == ESP_OTA_IMG_PENDING_VERIFY) rollback_.MarkPending(0);
+#endif
   boot_checked_ = false;
   ClearPendingResult();
   Util::Logger::Info("init OtaModule");
@@ -96,16 +102,22 @@ void OtaModule::OnTick(Core::Context& ctx, uint32_t now_ms) {
     rollback_.OnBoot(now_ms);
     boot_checked_ = true;
   }
+  rollback_.CheckTimeout(now_ms);
   if (!rollback_.IsPending() || rollback_.IsRollbackRequested()) {
     return;
   }
-  if (mqtt_ && mqtt_->IsConnected()) {
-    rollback_.ConfirmBoot();
+  if (mqtt_ && mqtt_->IsConnected() && actuator_ && actuator_->GuardReady()) {
 #if defined(ARDUINO)
-    esp_ota_mark_app_valid_cancel_rollback();
+    if (esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) return;
 #endif
+    rollback_.ConfirmBoot();
     return;
   }
+}
+
+bool OtaModule::BlocksPump() const {
+  return rollback_.IsPending() || pending_result_ == PendingResult::kQueued ||
+         pending_result_ == PendingResult::kRestart;
 }
 
 void OtaModule::MarkPending(uint32_t now_ms) {
@@ -119,7 +131,7 @@ bool OtaModule::StartUpdate(const char* url, const char* version, const char* sh
       std::strlen(version) >= sizeof(pending_version_) || std::strlen(correlation_id) >= sizeof(pending_correlation_id_)) {
     return false;
   }
-  if (pending_result_ != PendingResult::kNone) {
+  if (pending_result_ != PendingResult::kNone || rollback_.IsPending()) {
     SendAck(correlation_id, "declined", "failed", version, "ota_busy");
     return false;
   }

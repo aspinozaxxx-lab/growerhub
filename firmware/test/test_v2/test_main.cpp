@@ -1,6 +1,15 @@
 ﻿#include <unity.h>
 
 void test_pump_timeout();
+void test_guard_finite_waveform();
+void test_guard_interrupt_without_main_loop();
+void test_guard_short_pulse_and_wrap();
+void test_guard_pulses_cannot_be_extended();
+void test_guard_refuse_if_unavailable();
+void test_pump_journal_after_power_loss();
+void test_guard_stall_persists_and_bad_journal_refuses();
+void test_ota_guard_required_before_confirm();
+void test_ota_timeout_in_single_boot();
 void test_light_state();
 void test_pump_start_ack();
 void test_pump_stop_ack();
@@ -71,6 +80,15 @@ int main(int argc, char** argv) {
   (void)argv;
   UNITY_BEGIN();
   RUN_TEST(test_pump_timeout);
+  RUN_TEST(test_guard_finite_waveform);
+  RUN_TEST(test_guard_interrupt_without_main_loop);
+  RUN_TEST(test_guard_short_pulse_and_wrap);
+  RUN_TEST(test_guard_pulses_cannot_be_extended);
+  RUN_TEST(test_guard_refuse_if_unavailable);
+  RUN_TEST(test_pump_journal_after_power_loss);
+  RUN_TEST(test_guard_stall_persists_and_bad_journal_refuses);
+  RUN_TEST(test_ota_guard_required_before_confirm);
+  RUN_TEST(test_ota_timeout_in_single_boot);
   RUN_TEST(test_light_state);
   RUN_TEST(test_pump_start_ack);
   RUN_TEST(test_pump_stop_ack);

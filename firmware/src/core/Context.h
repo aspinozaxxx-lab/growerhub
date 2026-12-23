@@ -17,6 +17,7 @@ class MqttService;
 class StorageService;
 class TimeService;
 class WiFiService;
+class PumpDiagnostics;
 }
 
 namespace Modules {
@@ -57,6 +58,7 @@ struct Context {
   Modules::OtaModule* ota;
   // Ukazatel na servis Wi-Fi.
   Services::WiFiService* wifi;
+  Services::PumpDiagnostics* pump_diagnostics;
 };
 
 }

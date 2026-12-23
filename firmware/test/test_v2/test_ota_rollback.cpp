@@ -1,4 +1,5 @@
 #include <cstring>
+#include <cstdio>
 #include <unity.h>
 
 #include "config/HardwareProfile.h"
@@ -142,6 +143,9 @@ struct OtaFixture {
 
   void Init(const char* root) {
     std::memset(&g_ota_capture, 0, sizeof(g_ota_capture));
+    char path[192];
+    std::snprintf(path, sizeof(path), "%s/cfg/device.json", root);
+    std::remove(path);
     storage.SetRootForTests(root);
     storage.Init(context);
     mqtt.Init(context);
@@ -156,6 +160,36 @@ static const char* kOtaUrl = "https://growerhub.ru/firmware/grovika-1.esp32dev.b
 static const char* kOtaSha =
     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
+}
+
+void test_ota_guard_required_before_confirm() {
+  OtaFixture fixture;
+  fixture.Init("test/tmp/test_ota_guard");
+  fixture.ota.MarkPending(800000);
+  TEST_ASSERT_FALSE(fixture.ota.StartUpdate(kOtaUrl, "grovika-1", kOtaSha, "during-boot"));
+  fixture.actuator.RelayForTests().FailForTest();
+  fixture.ota.OnTick(fixture.context, 1300);
+  TEST_ASSERT_TRUE(fixture.ota.BlocksPump());
+  fixture.actuator.Init(fixture.context);
+  fixture.mqtt.SetConnectedForTests(false);
+  fixture.ota.OnTick(fixture.context, 5000);
+  TEST_ASSERT_TRUE(fixture.ota.BlocksPump());
+  fixture.mqtt.SetConnectedForTests(true);
+  fixture.ota.OnTick(fixture.context, 5100);
+  TEST_ASSERT_FALSE(fixture.ota.BlocksPump());
+}
+
+void test_ota_timeout_in_single_boot() {
+  Services::OtaRollback rollback;
+  rollback.Init(nullptr);
+  rollback.SetRollbackHandler(&RollbackHook);
+  g_rollback_called = false;
+  rollback.MarkPending(10000000);
+  rollback.OnBoot(0);
+  rollback.CheckTimeout(299999);
+  TEST_ASSERT_FALSE(g_rollback_called);
+  rollback.CheckTimeout(300000);
+  TEST_ASSERT_TRUE(g_rollback_called);
 }
 
 void test_ota_install_success_ack_and_reboot() {

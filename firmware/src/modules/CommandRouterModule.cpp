@@ -133,6 +133,8 @@ void CommandRouterModule::HandleCommand(const char* topic, const char* payload) 
     } else if (mqtt_->IsFallbackRoute() &&
                (!command.policy_revision || command.policy_revision != mqtt_->PolicyRevision())) {
       SendAckError(command.correlation_id, "local_execution_owner");
+    } else if (ota_ && ota_->BlocksPump()) {
+      SendAckError(command.correlation_id, "pump_start_declined");
     } else if (!actuator_->StartPump(command.duration_s, command.correlation_id)) {
       const auto current = actuator_->GetManualWateringState();
       if (current.active && !std::strcmp(current.correlation_id, command.correlation_id))

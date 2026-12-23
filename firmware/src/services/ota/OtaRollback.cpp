@@ -84,6 +84,7 @@ static bool ExtractBoolField(const char* json, const char* key, bool& out) {
 
 void OtaRollback::Init(StorageService* storage) {
   storage_ = storage;
+  boot_started_ = false;
   rollback_requested_ = false;
   state_ = State{kSchemaVersion, false, 0, 0};
   LoadState();
@@ -94,6 +95,7 @@ void OtaRollback::SetRollbackHandler(RollbackHandler handler) {
 }
 
 void OtaRollback::MarkPending(uint64_t now_ms) {
+  boot_started_ = false;
   state_.schema_version = kSchemaVersion;
   state_.pending = true;
   state_.boot_fail_count = 0;
@@ -105,7 +107,9 @@ void OtaRollback::OnBoot(uint64_t now_ms) {
   if (!state_.pending) {
     return;
   }
-  if (state_.pending_since_ms == 0) {
+  // Millis proshloi zagruzki nesopostavimy s tekushchei.
+  if (!boot_started_) {
+    boot_started_ = true;
     state_.pending_since_ms = now_ms;
   }
   if (state_.boot_fail_count < 255) {
@@ -117,9 +121,12 @@ void OtaRollback::OnBoot(uint64_t now_ms) {
     RequestRollback();
     return;
   }
-  if (now_ms > 0 && state_.pending_since_ms > 0 &&
-      now_ms > state_.pending_since_ms &&
-      now_ms - state_.pending_since_ms > kPendingTimeoutMs) {
+  CheckTimeout(static_cast<uint32_t>(now_ms));
+}
+
+void OtaRollback::CheckTimeout(uint32_t now_ms) {
+  if (state_.pending && boot_started_ && !rollback_requested_ &&
+      now_ms - static_cast<uint32_t>(state_.pending_since_ms) >= kPendingTimeoutMs) {
     RequestRollback();
   }
 }

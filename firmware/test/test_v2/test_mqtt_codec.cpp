@@ -95,6 +95,10 @@ void test_parse_missing_type() {
 void test_parse_invalid_duration() {
   Util::Command command{};
   Util::ParseError error = Util::ParseError::kNone;
+  TEST_ASSERT_FALSE(Util::ParseCommand(R"({"type":"pump.start","duration_s":4294967297})", command, error));
+  TEST_ASSERT_FALSE(Util::ParseCommand(R"({"type":"pump.start","duration_s":60.1})", command, error));
+  TEST_ASSERT_FALSE(Util::ParseCommand(R"({"type":"pump.start","duration_s":5e1})", command, error));
+  TEST_ASSERT_FALSE(Util::ParseCommand(R"({"type":"pump.start","duration_s":0120})", command, error));
   const bool ok = Util::ParseCommand("{\"type\":\"pump.start\",\"duration_s\":0}", command, error);
 
   TEST_ASSERT_FALSE(ok);

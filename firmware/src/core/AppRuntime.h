@@ -21,6 +21,7 @@
 #include "modules/StateModule.h"
 #include "services/DeviceIdentity.h"
 #include "services/MqttService.h"
+#include "services/PumpDiagnostics.h"
 #include "services/StorageService.h"
 #include "services/TimeService.h"
 #include "services/WebConfigService.h"
@@ -45,6 +46,7 @@ class AppRuntime {
   Context context_;
 
   Services::StorageService storage_service_;
+  Services::PumpDiagnostics pump_diagnostics_;
   Services::TimeService time_service_;
   Services::WiFiService wifi_service_;
   Services::WebConfigService web_config_service_;

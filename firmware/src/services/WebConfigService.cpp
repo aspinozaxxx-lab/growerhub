@@ -7,6 +7,8 @@
 
 #include "services/WebConfigService.h"
 #include "services/TimeService.h"
+#include "services/PumpDiagnostics.h"
+#include "modules/ActuatorModule.h"
 
 #include <cctype>
 #include <cstdio>
@@ -384,6 +386,10 @@ void WebConfigService::HandleOwnerConsole() {
       if (!std::strcmp(console_command_, "GH OWNER") && wifi_) {
         char key[33]{};
         if (wifi_->OpenOwnerSetup(key)) Serial.printf("Grovika owner Wi-Fi key: %s\n", key);
+      } else if (!std::strcmp(console_command_, "GH DIAG") && diagnostics_ && actuator_) {
+        char report[1024];
+        if (diagnostics_->Report(report, sizeof(report), actuator_->GuardReady(), actuator_->IsPumpRunning()))
+          Serial.println(report);
       }
       console_length_ = 0;
     } else if (console_length_ + 1 < sizeof(console_command_)) {
@@ -395,6 +401,8 @@ void WebConfigService::HandleOwnerConsole() {
 
 void WebConfigService::Init(Core::Context& ctx) {
   storage_ = ctx.storage;
+  diagnostics_ = ctx.pump_diagnostics;
+  actuator_ = ctx.actuator;
   wifi_ = ctx.wifi;
   event_queue_ = ctx.event_queue;
   device_id_ = ctx.device_id;
@@ -638,6 +646,16 @@ void WebConfigService::Init(Core::Context& ctx) {
       event_queue_->Push(event);
     }
     server_->send(200, "application/json", wifi_json_buf_);
+  });
+
+  server_->on("/diagnostics", HTTP_GET, [this]() {
+    char report[1024];
+    server_->sendHeader("Cache-Control", "no-store");
+    if (diagnostics_ && actuator_ &&
+        diagnostics_->Report(report, sizeof(report), actuator_->GuardReady(), actuator_->IsPumpRunning()))
+      server_->send(200, "application/json", report);
+    else
+      server_->send(503, "application/json", "{}");
   });
 
   server_->on("/status", HTTP_GET, [this]() {

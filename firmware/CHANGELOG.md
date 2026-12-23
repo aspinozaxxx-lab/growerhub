@@ -1,4 +1,9 @@
-﻿## 2026-11-30
+﻿## 2026-12-23
+- fix(relay): nezavisimaya ot osnovnogo cikla otsechka po vremeni i zavisaniyu, konechnyi impuls RMT na esp32dev.
+- fix(ota): podtverzhdenie obraza posle proverki taymera i MQTTS, zapret starta vo vremya obnovleniya.
+- diag(pump): poslednii impuls i sboy dostupny lokalno cherez /diagnostics i GH DIAG.
+
+## 2026-11-30
 - fix(ota): sutocnyj nomer reliza odinakov v raznyh chasovyh pojasah sborshchikov.
 - fix(mqtt): plata vosstanavlivaet svjaz s privjazannym brokerom v svoej podseti pri sbityh chasah; oblachnyj marshrut prodolzhaet proverjat srok sertifikata.
 

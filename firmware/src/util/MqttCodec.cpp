@@ -81,10 +81,15 @@ static bool ExtractUintField(const char* json, const char* key, uint32_t& out) {
     return false;
   }
   uint32_t result = 0;
+  if (*value == '0' && std::isdigit(static_cast<unsigned char>(value[1]))) return false;
   while (*value && std::isdigit(static_cast<unsigned char>(*value))) {
-    result = result * 10 + static_cast<uint32_t>(*value - '0');
+    const uint32_t digit = static_cast<uint32_t>(*value - '0');
+    if (result > (UINT32_MAX - digit) / 10u) return false;
+    result = result * 10 + digit;
     ++value;
   }
+  value = SkipWs(value);
+  if (!value || (*value != ',' && *value != '}')) return false;
   out = result;
   return true;
 }

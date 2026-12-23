@@ -24,7 +24,7 @@ class OtaRollback {
     bool pending;
     // Schetchik neudachnyh zagruzok.
     uint8_t boot_fail_count;
-    // Vremya pending v ms (unix).
+    // Nachalo proverki v ms ot starta tekushchei zagruzki.
     uint64_t pending_since_ms;
   };
 
@@ -51,6 +51,7 @@ class OtaRollback {
    * @param now_ms Tekuschee vremya v millisekundah.
    */
   void OnBoot(uint64_t now_ms);
+  void CheckTimeout(uint32_t now_ms);
   /**
    * Podtverzhdaet uspeshnyy boot.
    */
@@ -85,6 +86,7 @@ class OtaRollback {
   RollbackHandler rollback_handler_ = nullptr;
   State state_{};
   bool rollback_requested_ = false;
+  bool boot_started_ = false;
 };
 
 }

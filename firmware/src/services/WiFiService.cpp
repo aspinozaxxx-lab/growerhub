@@ -15,6 +15,7 @@
 #include "config/HardwareProfile.h"
 #include "core/EventQueue.h"
 #include "services/StorageService.h"
+#include "services/PumpDiagnostics.h"
 #include "services/wifi/BuiltinWifiDefaults.h"
 #include "util/JsonUtil.h"
 #include "util/Logger.h"
@@ -177,6 +178,7 @@ static void WiFiLogEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
       break;
     }
     case ARDUINO_EVENT_WIFI_STA_DISCONNECTED: {
+      PumpDiagnostics::Disconnected(info.wifi_sta_disconnected.reason);
       char log_buf[128];
       std::snprintf(log_buf,
                     sizeof(log_buf),
