@@ -17,7 +17,6 @@
 #include "modules/ActuatorModule.h"
 #include "services/StorageService.h"
 #include "services/PumpDiagnostics.h"
-#include "services/wifi/BuiltinWifiDefaults.h"
 #include "util/JsonUtil.h"
 #include "util/Logger.h"
 
@@ -283,31 +282,6 @@ static void CopyField(const char* src, char* out, size_t out_size) {
   out[out_size - 1] = '\0';
 }
 
-static void AppendMissingBuiltinNetworks(WiFiNetworkList& list) {
-  for (size_t builtin_index = 0;
-       builtin_index < kBuiltinWifiDefaultsCount && list.count < kWifiMaxNetworks;
-       ++builtin_index) {
-    bool exists = false;
-    for (size_t configured_index = 0; configured_index < list.count; ++configured_index) {
-      if (std::strcmp(list.entries[configured_index].ssid,
-                      kBuiltinWifiDefaults[builtin_index].ssid) == 0) {
-        exists = true;
-        break;
-      }
-    }
-    if (exists) {
-      continue;
-    }
-    CopyField(kBuiltinWifiDefaults[builtin_index].ssid,
-              list.entries[list.count].ssid,
-              sizeof(list.entries[list.count].ssid));
-    CopyField(kBuiltinWifiDefaults[builtin_index].password,
-              list.entries[list.count].password,
-              sizeof(list.entries[list.count].password));
-    ++list.count;
-  }
-}
-
 bool WiFiService::ExtractStringField(const char* start,
                                      const char* limit,
                                      const char* key,
@@ -346,7 +320,6 @@ void WiFiService::Init(Core::Context& ctx) {
   storage_ = ctx.storage;
   event_queue_ = ctx.event_queue;
   device_id_ = ctx.device_id;
-  preferred_ = GetPreferredNetworks();
   sta_index_ = 0;
   last_attempt_ms_ = 0;
   last_status_ = -1;
@@ -362,6 +335,18 @@ void WiFiService::Init(Core::Context& ctx) {
   Util::Logger::Info("[WIFI] init");
 
   StartAccessPoint();
+#if defined(ARDUINO) && defined(ESP32)
+  // Posle OTA ispolzuem tolko poslednyuyu set etoi platy. Polya SDK mogut byt bez nulya.
+  station_at_boot_ = WiFiNetwork{};
+  wifi_config_t sta{};
+  if (esp_wifi_get_config(WIFI_IF_STA, &sta) == ESP_OK && sta.sta.ssid[0]) {
+    static_assert(sizeof(sta.sta.ssid) < sizeof(station_at_boot_.ssid), "SSID size");
+    static_assert(sizeof(sta.sta.password) < sizeof(station_at_boot_.password), "PSK size");
+    std::memcpy(station_at_boot_.ssid, sta.sta.ssid, sizeof(sta.sta.ssid));
+    std::memcpy(station_at_boot_.password, sta.sta.password, sizeof(sta.sta.password));
+  }
+#endif
+  preferred_ = GetPreferredNetworks();
 #if defined(ARDUINO) && defined(ESP32)
   // Primenyaem limit TX do pervogo STA connect, chtoby snizit pik toka.
   const Config::HardwareProfile& hw = ctx.hardware ? *ctx.hardware : Config::GetHardwareProfile();
@@ -469,32 +454,34 @@ void WiFiService::OnEvent(Core::Context& ctx, const Core::Event& event) {
 #endif
 }
 
+#if defined(UNIT_TEST)
+void WiFiService::SetStationForTests(const char* ssid, const char* password) {
+  CopyField(ssid, station_at_boot_.ssid, sizeof(station_at_boot_.ssid));
+  CopyField(password, station_at_boot_.password, sizeof(station_at_boot_.password));
+}
+#endif
+
 WiFiNetworkList WiFiService::GetPreferredNetworks() const {
   WiFiNetworkList list{};
-  list.count = 0;
   uint32_t schema_version = 0;
-  if (LoadUserNetworks(list, schema_version)) {
-    if (schema_version == Util::kWifiSchemaVersion) {
-      return list;
-    }
-
-    AppendMissingBuiltinNetworks(list);
-    Util::Logger::Info("[WIFI] legacy cfg merged with builtin defaults");
+  const bool configured = LoadUserNetworks(list, schema_version);
+  // Yavnyi spisok v2 ne dopolnyaem, dazhe esli polzovatel udalil staruyu set.
+  if (schema_version == Util::kWifiSchemaVersion || !station_at_boot_.ssid[0] ||
+      list.count >= kWifiMaxNetworks || (!configured && storage_ && storage_->Exists("/cfg/wifi.json"))) {
     return list;
   }
-  AppendMissingBuiltinNetworks(list);
+  for (size_t i = 0; i < list.count; ++i) {
+    if (std::strcmp(list.entries[i].ssid, station_at_boot_.ssid) == 0) return list;
+  }
+  list.entries[list.count++] = station_at_boot_;
   return list;
 }
 
 bool WiFiService::LoadUserNetworks(WiFiNetworkList& out, uint32_t& schema_version) const {
   out.count = 0;
   schema_version = 0;
-  if (!storage_) {
-    Util::Logger::Info("[WIFI] cfg file missing -> builtin defaults");
-    return false;
-  }
-  if (!storage_->Exists("/cfg/wifi.json")) {
-    Util::Logger::Info("[WIFI] cfg file missing -> builtin defaults");
+  if (!storage_ || !storage_->Exists("/cfg/wifi.json")) {
+    Util::Logger::Info("[WIFI] no saved list");
     return false;
   }
   if (!storage_->ReadFile("/cfg/wifi.json", config_json_buf_, sizeof(config_json_buf_))) {

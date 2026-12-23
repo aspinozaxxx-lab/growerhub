@@ -12,6 +12,7 @@
 #include "modules/OtaModule.h"
 
 #include <cctype>
+#include <ArduinoJson.h>
 #include <cstdio>
 #include <cstring>
 
@@ -304,11 +305,6 @@ static BuildJsonResult BuildNetworksJson(const WiFiNetworkList& list, char* out,
   return BuildJsonResult::kOk;
 }
 
-static bool WriteOkEmpty(char* out, size_t out_size) {
-  const int written = std::snprintf(out, out_size, "{\"ok\":true,\"networks\":[]}");
-  return written > 0 && static_cast<size_t>(written) < out_size;
-}
-
 static bool WriteTooLargeError(char* out, size_t out_size) {
   const int written = std::snprintf(out, out_size, "{\"ok\":false,\"error\":\"response_too_large\"}");
   return written > 0 && static_cast<size_t>(written) < out_size;
@@ -352,6 +348,16 @@ bool WebConfigService::BuildWifiConfigJson(const char* ssid,
   return Util::EncodeWifiConfig(ssids, passwords, 1, out, out_size);
 }
 
+bool WebConfigService::BuildNetworkNamesJson(const WiFiNetworkList& list, char* out, size_t size) {
+  if (!out || !size || list.count > kWifiMaxNetworks) return false;
+  StaticJsonDocument<1536> doc;
+  doc["schema_version"] = Util::kWifiSchemaVersion;
+  auto networks = doc.createNestedArray("networks");
+  for (size_t i = 0; i < list.count; ++i) networks.createNestedObject()["ssid"] = list.entries[i].ssid;
+  if (doc.overflowed() || measureJson(doc) >= size) return false;
+  return serializeJson(doc, out, size) > 0;
+}
+
 WiFiNetworkList WebConfigService::GetNetworksForDisplay() {
   if (wifi_) {
     return wifi_->GetPreferredNetworks();
@@ -369,6 +375,16 @@ WiFiNetworkList WebConfigService::GetNetworksForTests() {
 #endif
 
 #if defined(ARDUINO)
+void WebConfigService::SendNetworkNames() {
+  // Fail dlya LittleFS s parolyami nikogda ne otpravlyaem v brauzer.
+  server_->sendHeader("Cache-Control", "no-store");
+  if (BuildNetworkNamesJson(wifi_list_, wifi_json_buf_, sizeof(wifi_json_buf_))) {
+    server_->send(200, "application/json", wifi_json_buf_);
+  } else {
+    server_->send(500, "text/plain", "response_too_large");
+  }
+}
+
 bool WebConfigService::OwnerRequest() {
   const String address = WiFi.softAPIP().toString();
   const String host = server_->hostHeader();
@@ -522,32 +538,7 @@ void WebConfigService::Init(Core::Context& ctx) {
 
   server_->on("/api/networks", HTTP_GET, [this]() {
     wifi_list_ = GetNetworksForDisplay();
-    if (wifi_list_.count > 0) {
-      const BuildJsonResult result = BuildNetworksJson(wifi_list_, wifi_json_buf_, sizeof(wifi_json_buf_));
-      if (result == BuildJsonResult::kTooLarge) {
-        if (WriteTooLargeError(wifi_json_buf_, sizeof(wifi_json_buf_))) {
-          server_->send(500, "application/json", wifi_json_buf_);
-        } else {
-          server_->send(500, "text/plain", "response_too_large");
-        }
-        return;
-      }
-      if (result != BuildJsonResult::kOk) {
-        if (WriteOkEmpty(wifi_json_buf_, sizeof(wifi_json_buf_))) {
-          server_->send(200, "application/json", wifi_json_buf_);
-        } else {
-          server_->send(200, "application/json", "{\"ok\":true,\"networks\":[]}");
-        }
-        return;
-      }
-      server_->send(200, "application/json", wifi_json_buf_);
-      return;
-    }
-    if (WriteOkEmpty(wifi_json_buf_, sizeof(wifi_json_buf_))) {
-      server_->send(200, "application/json", wifi_json_buf_);
-    } else {
-      server_->send(200, "application/json", "{\"ok\":true,\"networks\":[]}");
-    }
+    SendNetworkNames();
   });
 
   server_->on("/api/networks", HTTP_POST, [this]() {
@@ -600,7 +591,7 @@ void WebConfigService::Init(Core::Context& ctx) {
       event.type = Core::EventType::kWifiConfigUpdated;
       event_queue_->Push(event);
     }
-    server_->send(200, "application/json", wifi_json_buf_);
+    SendNetworkNames();
   });
 
   server_->on("/api/networks", HTTP_DELETE, [this]() {
@@ -648,7 +639,7 @@ void WebConfigService::Init(Core::Context& ctx) {
       event.type = Core::EventType::kWifiConfigUpdated;
       event_queue_->Push(event);
     }
-    server_->send(200, "application/json", wifi_json_buf_);
+    SendNetworkNames();
   });
 
   server_->on("/diagnostics", HTTP_GET, [this]() {

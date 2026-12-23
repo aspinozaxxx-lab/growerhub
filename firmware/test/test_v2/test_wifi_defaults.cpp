@@ -12,7 +12,7 @@ static void CleanupWifiStorage() {
   std::remove("test/tmp/test_storage_wifi");
 }
 
-void test_wifi_defaults_builtin() {
+void test_wifi_no_shared_defaults() {
   CleanupWifiStorage();
 
   Core::Context ctx{};
@@ -25,9 +25,12 @@ void test_wifi_defaults_builtin() {
   wifi.Init(ctx);
 
   Services::WiFiNetworkList networks = wifi.GetPreferredNetworks();
-  TEST_ASSERT_EQUAL_UINT(5, static_cast<unsigned int>(networks.count));
-  TEST_ASSERT_EQUAL_STRING("JR", networks.entries[0].ssid);
-  TEST_ASSERT_EQUAL_STRING("qazwsxedc", networks.entries[0].password);
+  TEST_ASSERT_EQUAL_UINT(0, static_cast<unsigned int>(networks.count));
+  wifi.SetStationForTests("StoredExample", "fake-preexisting-key");
+  networks = wifi.GetPreferredNetworks();
+  TEST_ASSERT_EQUAL_UINT(1, static_cast<unsigned int>(networks.count));
+  TEST_ASSERT_EQUAL_STRING("StoredExample", networks.entries[0].ssid);
+  TEST_ASSERT_EQUAL_STRING("fake-preexisting-key", networks.entries[0].password);
 }
 
 void test_wifi_defaults_merge_legacy_user_config() {
@@ -42,29 +45,27 @@ void test_wifi_defaults_merge_legacy_user_config() {
   storage.Init(ctx);
 
   const char* payload =
-      "{\"schema_version\":1,\"networks\":[{\"ssid\":\"HomeWiFi\",\"password\":\"homepass\"},{\"ssid\":\"OfficeWiFi\",\"password\":\"officepass\"},{\"ssid\":\"JR\",\"password\":\"replacement\"}]}";
+      "{\"schema_version\":1,\"networks\":[{\"ssid\":\"HomeWiFi\",\"password\":\"homepass\"},{\"ssid\":\"OfficeWiFi\",\"password\":\"officepass\"},{\"ssid\":\"StoredExample\",\"password\":\"replacement\"}]}";
   TEST_ASSERT_TRUE(storage.WriteFileAtomic("/cfg/wifi.json", payload));
 
   wifi.Init(ctx);
 
+  wifi.SetStationForTests("StoredExample", "stale-example");
   Services::WiFiNetworkList networks = wifi.GetPreferredNetworks();
-  TEST_ASSERT_EQUAL_UINT(7, static_cast<unsigned int>(networks.count));
+  TEST_ASSERT_EQUAL_UINT(3, static_cast<unsigned int>(networks.count));
   TEST_ASSERT_EQUAL_STRING("HomeWiFi", networks.entries[0].ssid);
   TEST_ASSERT_EQUAL_STRING("homepass", networks.entries[0].password);
   TEST_ASSERT_EQUAL_STRING("OfficeWiFi", networks.entries[1].ssid);
   TEST_ASSERT_EQUAL_STRING("officepass", networks.entries[1].password);
-  TEST_ASSERT_EQUAL_STRING("JR", networks.entries[2].ssid);
+  TEST_ASSERT_EQUAL_STRING("StoredExample", networks.entries[2].ssid);
   TEST_ASSERT_EQUAL_STRING("replacement", networks.entries[2].password);
-  size_t jr_count = 0;
-  for (size_t i = 0; i < networks.count; ++i) {
-    if (std::strcmp(networks.entries[i].ssid, "JR") == 0) {
-      ++jr_count;
-    }
-  }
-  TEST_ASSERT_EQUAL_UINT(1, static_cast<unsigned int>(jr_count));
+  wifi.SetStationForTests("BackupExample", "fixture-key");
+  networks = wifi.GetPreferredNetworks();
+  TEST_ASSERT_EQUAL_UINT(4, static_cast<unsigned int>(networks.count));
+  TEST_ASSERT_EQUAL_STRING("BackupExample", networks.entries[3].ssid);
 }
 
-void test_wifi_explicit_config_preserves_deleted_builtins() {
+void test_wifi_explicit_config_ignores_saved_station() {
   CleanupWifiStorage();
 
   Core::Context ctx{};
@@ -81,6 +82,7 @@ void test_wifi_explicit_config_preserves_deleted_builtins() {
 
   wifi.Init(ctx);
 
+  wifi.SetStationForTests("OldExample", "fixture-key");
   Services::WiFiNetworkList networks = wifi.GetPreferredNetworks();
   TEST_ASSERT_EQUAL_UINT(1, static_cast<unsigned int>(networks.count));
   TEST_ASSERT_EQUAL_STRING("HomeWiFi", networks.entries[0].ssid);

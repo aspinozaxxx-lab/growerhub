@@ -15,7 +15,7 @@
 
 namespace Services {
 
-// Maksimalnoe kolichestvo setei: do 10 ruchnyh i 5 builtin.
+// Sohranyaem vmestimost spiska iz prezhnih versii.
 static const size_t kWifiMaxNetworks = 15;
 // Maksimalnaya dlina SSID.
 static const size_t kWifiSsidMaxLen = 32;
@@ -59,6 +59,9 @@ class WiFiService {
    * Vozvrashaet predpochtennyi spisok setei.
    */
   WiFiNetworkList GetPreferredNetworks() const;
+#if defined(UNIT_TEST)
+  void SetStationForTests(const char* ssid, const char* password);
+#endif
   bool OpenOwnerSetup(char (&key)[33]);
   bool IsOwnerApActive() const { return ap_started_ && owner_ap_; }
   bool StationOnline() const;
@@ -91,6 +94,7 @@ class WiFiService {
   Core::EventQueue* event_queue_ = nullptr;
   const char* device_id_ = nullptr;
   WiFiNetworkList preferred_{};
+  WiFiNetwork station_at_boot_{};
   size_t sta_index_ = 0;
   uint32_t last_attempt_ms_ = 0;
   uint32_t last_ap_check_ms_ = 0;

@@ -12,7 +12,7 @@
     "article_update": "Guide update"
   },
   "entries": [
-    {"id":"grovika-pump-cutoff","published_at":"2026-12-23","kind":"fix","text":"A Grovika firmware build is in testing. During watering, the controller can reconnect to the server and immediately report the pump status. A separate timer cuts the pump control signal if the main program stalls."},
+    {"id":"grovika-pump-cutoff","published_at":"2026-12-23","kind":"fix","text":"With the new firmware, Grovika can reconnect to the server during watering. A separate timer cuts the pump control signal if the program stalls. We also fixed a crash when reading temperature and humidity. Before updating, save your network in Grovika’s Wi-Fi settings."},
     {"id":"combined-climate-airflow","published_at":"2026-12-21","kind":"feature","article_id":"obduv-po-temperature-i-vlazhnosti"},
     {"id":"farm-cloud-home-switch","published_at":"2026-12-06","kind":"feature","article_id":"perekluchenie-fermy-oblako-dom"},
     {"id":"grovika-broker-handoff-finish","published_at":"2026-12-06","kind":"fix","text":"Grovika completes the MQTT server change when the farm switches between cloud and home control."},

@@ -40,6 +40,7 @@ class WebConfigService {
    * @param out_size Razmer bufera v baytah.
    */
  static bool BuildWifiConfigJson(const char* ssid, const char* password, char* out, size_t out_size);
+ static bool BuildNetworkNamesJson(const WiFiNetworkList& list, char* out, size_t size);
 #if defined(UNIT_TEST)
   /**
    * Vozvrashaet spisok setei, kotoryj pokazyvaet web-interfeis.
@@ -66,6 +67,7 @@ class WebConfigService {
   WebServer* server_ = nullptr;
   bool server_started_ = false;
   bool OwnerRequest();
+  void SendNetworkNames();
   void HandleOwnerConsole();
   char console_command_[24]{};
   size_t console_length_ = 0;

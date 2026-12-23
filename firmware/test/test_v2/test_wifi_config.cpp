@@ -92,7 +92,7 @@ void test_webconfig_build_json() {
       json);
 }
 
-void test_webconfig_shows_builtin_networks_without_user_config() {
+void test_webconfig_empty_on_first_boot() {
   CleanupWifiConfigStorage();
 
   Core::Context ctx{};
@@ -108,11 +108,13 @@ void test_webconfig_shows_builtin_networks_without_user_config() {
   web_config.Init(ctx);
 
   const Services::WiFiNetworkList networks = web_config.GetNetworksForTests();
-  TEST_ASSERT_EQUAL_UINT(5, static_cast<unsigned int>(networks.count));
-  TEST_ASSERT_EQUAL_STRING("JR", networks.entries[0].ssid);
+  TEST_ASSERT_EQUAL_UINT(0, static_cast<unsigned int>(networks.count));
+  char out[96]{};
+  TEST_ASSERT_TRUE(Services::WebConfigService::BuildNetworkNamesJson(networks, out, sizeof(out)));
+  TEST_ASSERT_NOT_NULL(std::strstr(out, "\"networks\":[]"));
 }
 
-void test_webconfig_merges_builtin_and_manual_networks() {
+void test_webconfig_networks_never_return_credentials() {
   CleanupWifiConfigStorage();
 
   Core::Context ctx{};
@@ -130,10 +132,19 @@ void test_webconfig_merges_builtin_and_manual_networks() {
   wifi.Init(ctx);
   web_config.Init(ctx);
 
+  wifi.SetStationForTests("StoredExample", "fixture-key");
   const Services::WiFiNetworkList networks = web_config.GetNetworksForTests();
-  TEST_ASSERT_EQUAL_UINT(6, static_cast<unsigned int>(networks.count));
+  TEST_ASSERT_EQUAL_UINT(2, static_cast<unsigned int>(networks.count));
   TEST_ASSERT_EQUAL_STRING("ManualWiFi", networks.entries[0].ssid);
-  TEST_ASSERT_EQUAL_STRING("JR", networks.entries[1].ssid);
+  TEST_ASSERT_EQUAL_STRING("StoredExample", networks.entries[1].ssid);
+  char out[2048]{};
+  TEST_ASSERT_TRUE(Services::WebConfigService::BuildNetworkNamesJson(networks, out, sizeof(out)));
+  TEST_ASSERT_NOT_NULL(std::strstr(out, "ManualWiFi"));
+  TEST_ASSERT_NOT_NULL(std::strstr(out, "StoredExample"));
+  TEST_ASSERT_NULL(std::strstr(out, "password"));
+  TEST_ASSERT_NULL(std::strstr(out, "fixture-key"));
+  TEST_ASSERT_NULL(std::strstr(out, "manualpass"));
+  TEST_ASSERT_FALSE(Services::WebConfigService::BuildNetworkNamesJson(networks, out, 8));
 }
 
 void test_webconfig_content_is_russian() {
@@ -146,6 +157,8 @@ void test_webconfig_content_is_russian() {
   TEST_ASSERT_NOT_NULL(std::strstr(html, "Сохранённые сети"));
   TEST_ASSERT_NOT_NULL(std::strstr(js, "Сохранённых сетей нет"));
   TEST_ASSERT_NOT_NULL(std::strstr(js, "Удалить"));
+  TEST_ASSERT_NULL(std::strstr(js, "net.password"));
+  TEST_ASSERT_NOT_NULL(std::strstr(html, "type=\"password\""));
   TEST_ASSERT_NULL(std::strstr(html, "Wi-Fi setup"));
   TEST_ASSERT_NULL(std::strstr(js, "No networks"));
 }

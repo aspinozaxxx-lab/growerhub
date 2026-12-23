@@ -7,6 +7,7 @@
 - fix(runtime): otdelnyi nadzor za ciklom, povtor sobytiya Wi-Fi pri polnoi ocheredi i vosstanovlenie radio.
 - diag(pump): uroven na pine MOSFET, sostoyanie OTA i sokrashchennaya svodka poslednego sboya.
 - fix(dht22): chtenie bez otklyucheniya preryvanii, odin taimaut na kadr, bez perezagruzki platy pri oshibke datchika.
+- fix(wifi): domashnie seti tolko iz nastroek samoi platy, v otvetah web-interfeisa tolko imena setei.
 
 ## 2026-11-30
 - fix(ota): sutocnyj nomer reliza odinakov v raznyh chasovyh pojasah sborshchikov.

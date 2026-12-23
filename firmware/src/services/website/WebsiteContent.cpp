@@ -31,7 +31,7 @@ static const char kWebHtml[] =
     "<label for=\"ssid\">Имя сети (SSID)</label>"
     "<input id=\"ssid\" name=\"ssid\" maxlength=\"32\" autocomplete=\"off\"/>"
     "<label for=\"password\">Пароль сети</label>"
-    "<input id=\"password\" name=\"password\" type=\"text\" maxlength=\"64\"/>"
+    "<input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"new-password\" maxlength=\"64\"/>"
     "<button type=\"submit\">Сохранить</button>"
     "<div id=\"status\" class=\"status\" role=\"status\"></div>"
     "</form>"
@@ -68,7 +68,6 @@ static const char kWebCss[] =
     ".net-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; "
     "margin-bottom: 0.5rem; }\n"
     ".net-name { font-weight: bold; }\n"
-    ".net-pass { font-size: 0.9em; opacity: 0.75; }\n"
     ".net-del { font-size: 0.8em; padding: 0.3rem 0.6rem; background: #f2b6b6; border: 2px solid #1b1b1b; }\n";
 
 static const char kWebJs[] =
@@ -111,11 +110,7 @@ static const char kWebJs[] =
     "    const name = document.createElement('div');\n"
     "    name.className = 'net-name';\n"
     "    name.textContent = net.ssid || '';\n"
-    "    const pass = document.createElement('div');\n"
-    "    pass.className = 'net-pass';\n"
-    "    pass.textContent = net.password || '';\n"
     "    info.appendChild(name);\n"
-    "    info.appendChild(pass);\n"
     "    const del = document.createElement('button');\n"
     "    del.className = 'net-del';\n"
     "    del.type = 'button';\n"
@@ -150,6 +145,7 @@ static const char kWebJs[] =
     "    body: JSON.stringify({ ssid, password })\n"
     "  });\n"
     "  if (res.ok) {\n"
+    "    passInput.value = '';\n"
     "    setStatus('Сохранено', true);\n"
     "    loadNetworks();\n"
     "  } else {\n"
