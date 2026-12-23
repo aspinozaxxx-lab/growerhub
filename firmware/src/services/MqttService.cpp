@@ -102,7 +102,7 @@ void MqttService::BrokerTlsClient::SelectTrust(const char* ca, bool local) {
 
 int MqttService::BrokerTlsClient::connect(const char* host, uint16_t port) {
   IPAddress peer;
-  if (!WiFi.hostByName(host, peer)) return 0;
+  if (!peer.fromString(host) && !WiFi.hostByName(host, peer)) return 0;
   const uint32_t mask = WiFi.subnetMask();
   const bool private_peer = peer[0] == 10 || (peer[0] == 192 && peer[1] == 168) ||
                             (peer[0] == 172 && peer[1] >= 16 && peer[1] <= 31);
@@ -154,6 +154,7 @@ void MqttService::Init(Core::Context& ctx) {
 #if defined(ARDUINO)
   active_instance_ = this;
   mqtt_client_.setBufferSize(LocalBrokerProfile::kMaxDocument + Core::kMqttTopicMax + 16);
+  mqtt_client_.setSocketTimeout(3);
   mqtt_client_.setCallback(MqttService::OnMessageThunk);
 #endif
   ReloadRoute(false);
@@ -426,17 +427,17 @@ void MqttService::Loop() {
     return;
   }
   last_skip_log_ms_ = 0;
-  const bool connected = mqtt_client_.connected();
+  const bool connected = mqtt_client_.connected() && mqtt_client_.loop();
   if (connected) {
     status_ = MqttConnectionStatus::kConnected;
     status_reason_ = "connected";
-    mqtt_client_.loop();
     if (last_subscribe_attempt_ms_ == 0 ||
         now_ms - last_subscribe_attempt_ms_ >= kSubscribeRefreshIntervalMs) {
       SubscribePending(now_ms);
     }
   }
   if (!connected && last_connected_) {
+    wifi_client_.stop();
     const int rc = mqtt_client_.state();
     char log_buf[192];
     std::snprintf(log_buf,
@@ -496,9 +497,7 @@ void MqttService::SetWifiReady(bool ready) {
     }
   } else {
     Util::Logger::Info("[NET] wifi lost -> stop mqtt");
-    if (mqtt_client_.connected()) {
-      mqtt_client_.disconnect();
-    }
+    wifi_client_.stop();
     last_connected_ = false;
     last_attempt_ms_ = 0;
     last_subscribe_attempt_ms_ = 0;
@@ -551,6 +550,7 @@ void MqttService::UpdateWaitingStatus() {
 
 #if defined(UNIT_TEST)
 void MqttService::SetConnectedForTests(bool connected) {
+  if (connected && !connected_) ++connection_generation_;
   connected_ = connected;
   if (connected) {
     status_ = MqttConnectionStatus::kConnected;
@@ -590,7 +590,6 @@ void MqttService::PushEvent(const char* topic, const char* payload) {
 
 #if defined(ARDUINO)
 bool MqttService::TryConnect(uint32_t now_ms) {
-  if (PumpActive()) return false;
   if (!config_ready_ || !device_id_ || device_id_[0] == '\0') {
     status_ = MqttConnectionStatus::kNotConfigured;
     status_reason_ = "mqtt.json invalid";
@@ -625,18 +624,23 @@ bool MqttService::TryConnect(uint32_t now_ms) {
   status_reason_ = "TLS connection in progress";
   const bool local = route_.UsesLocal();
   wifi_client_.SelectTrust(local ? profile_.ca : Config::kIsrgRootX1, local);
+  // V etoi versii WiFiClientSecure oba znacheniya zadayutsya v sekundah.
+  wifi_client_.setTimeout(local ? 2 : 4);
+  wifi_client_.setHandshakeTimeout(local ? 3 : 6);
   mqtt_client_.setServer(GetHost(), GetPort());
   const bool connected = mqtt_client_.connect(client_id, device_id_, local ? profile_.password : credential_.password);
 
   if (connected) {
+    ++connection_generation_;
     route_.Connected();
     Util::Logger::Info("[MQTT] connected");
     status_ = MqttConnectionStatus::kConnected;
     status_reason_ = "connected";
-    SubscribePending(now_ms);
+    SubscribePending(millis());
   } else {
+    wifi_client_.stop();
     if (local) {
-      route_.LocalAttemptFailed(cloud_ready_);
+      route_.LocalAttemptFailed(cloud_ready_, PumpActive());
       if (route_.IsCloudFallback()) {
         ++route_generation_;
         last_local_probe_ms_ = now_ms;
@@ -659,7 +663,7 @@ bool MqttService::TryConnect(uint32_t now_ms) {
     Util::Logger::Info(log_buf);
   }
 
-  last_attempt_ms_ = now_ms;
+  last_attempt_ms_ = millis();
   last_connected_ = connected;
   return connected;
 }

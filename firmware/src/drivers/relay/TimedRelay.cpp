@@ -94,7 +94,7 @@ bool TimedRelay::HoldOff(uint8_t pin, bool inverted) {
   GPIO.func_out_sel_cfg[pin].val = SIG_GPIO_OUT_IDX;
   gpio_config_t cfg{};
   cfg.pin_bit_mask = 1ULL << pin;
-  cfg.mode = GPIO_MODE_OUTPUT;
+  cfg.mode = GPIO_MODE_INPUT_OUTPUT;
   if (gpio_config(&cfg) != ESP_OK) return false;
   GPIO.func_out_sel_cfg[pin].val = SIG_GPIO_OUT_IDX;
   return true;
@@ -138,13 +138,21 @@ uint32_t TimedRelay::NowUs() const {
 #endif
 }
 
+bool TimedRelay::PinActive() const {
+#if defined(ARDUINO)
+  return pin_ < 32 && (gpio_get_level(static_cast<gpio_num_t>(pin_)) != int(inverted_));
+#else
+  return energized_;
+#endif
+}
+
 bool TimedRelay::Ready() const {
   const uint32_t last = irq_us_;
-  return ready_ && irq_seen_ && NowUs() - last < kIrqMaxAgeUs;
+  return ready_ && !inhibited_ && irq_seen_ && NowUs() - last < kIrqMaxAgeUs;
 }
 
 bool TimedRelay::Pulse(uint32_t duration_ms) {
-  if (!duration_ms || duration_ms > kMaxMs || state_ != State::Idle || !Ready()) return false;
+  if (!duration_ms || duration_ms > kMaxMs || state_ != State::Idle || !Ready() || PinActive()) return false;
   const uint32_t begin = NowUs();
 #if defined(ARDUINO) && CONFIG_IDF_TARGET_ESP32
   if (!PreparePulse(duration_ms, inverted_)) return false;
@@ -156,7 +164,7 @@ bool TimedRelay::Pulse(uint32_t duration_ms) {
   elapsed_us_ = 0;
   limit_us_ = duration_ms * 1000u;
   const uint32_t now = NowUs();
-  const bool armed = now - begin < limit_us_ && now - begin < kStallUs &&
+  const bool armed = !inhibited_ && now - begin < limit_us_ && now - begin < kStallUs &&
                      now - irq_us_ < kIrqMaxAgeUs;
   if (armed) {
     state_ = State::On;
@@ -234,6 +242,18 @@ TimedRelay::State TimedRelay::Refresh(uint32_t now_ms) {
   portEXIT_CRITICAL(&mux_);
 #endif
   return result;
+}
+
+// Ne zavisim ot MQTT, RMT API ili faylovoi sistemy v zavisshei zadache.
+void TimedRelay::InhibitForReset() {
+#if defined(ARDUINO)
+  portENTER_CRITICAL(&mux_);
+#endif
+  inhibited_ = true;
+  if (state_ == State::On) Cut(State::Fault);
+#if defined(ARDUINO)
+  portEXIT_CRITICAL(&mux_);
+#endif
 }
 
 TimedRelay::State TimedRelay::Stop() {

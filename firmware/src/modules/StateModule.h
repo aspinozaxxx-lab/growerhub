@@ -58,6 +58,8 @@ class StateModule : public Core::Module {
   const char* device_id_ = nullptr;
 
   uint32_t last_publish_ms_ = 0;
+  uint32_t published_connection_ = 0;
+  bool published_pump_ = false;
   uint32_t last_publish_failure_ms_ = 0;
   bool publish_requested_ = false;
 };

@@ -59,6 +59,7 @@ class WebConfigService {
  TimeService* time_ = nullptr;
  PumpDiagnostics* diagnostics_ = nullptr;
  Modules::ActuatorModule* actuator_ = nullptr;
+ Modules::OtaModule* ota_ = nullptr;
  WiFiNetworkList wifi_list_{};
  char wifi_json_buf_[kWifiJsonBufferSize] = {};
 #if defined(ARDUINO)

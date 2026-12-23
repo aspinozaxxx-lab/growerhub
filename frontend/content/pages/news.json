@@ -12,7 +12,7 @@
     "article_update": "Обновление статьи"
   },
   "entries": [
-    {"id":"grovika-pump-cutoff","published_at":"2026-12-23","kind":"fix","text":"Подготовили для проверки прошивку Гровики с дополнительным таймером. При зависании основной программы таймер отключает управляющий сигнал насоса. Плата записывает события полива и причину потери Wi-Fi для разбора сбоя."},
+    {"id":"grovika-pump-cutoff","published_at":"2026-12-23","kind":"fix","text":"Проверяем прошивку Гровики с дополнительным таймером. Во время полива плата может заново подключиться к серверу и сразу сообщить, работает ли насос. Если основная программа зависнет, таймер отключит управляющий сигнал насоса."},
     {"id":"combined-climate-airflow","published_at":"2026-12-21","kind":"feature","article_id":"obduv-po-temperature-i-vlazhnosti"},
     {"id":"farm-cloud-home-switch","published_at":"2026-12-06","kind":"feature","article_id":"perekluchenie-fermy-oblako-dom"},
     {"id":"grovika-broker-handoff-finish","published_at":"2026-12-06","kind":"fix","text":"Grovika завершает смену MQTT-сервера при переключении фермы между облаком и домом."},

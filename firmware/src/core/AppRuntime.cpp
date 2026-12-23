@@ -15,6 +15,7 @@
 #include <Arduino.h>
 #if defined(ESP32)
 #include <esp_heap_caps.h>
+#include <esp_task_wdt.h>
 #endif
 #endif
 
@@ -38,6 +39,23 @@ class ZeroMacProvider : public Services::ChipIdProvider {
 namespace Core {
 
 #if defined(ARDUINO)
+void AppRuntime::RestartSafely(bool stalled) {
+  actuator_module_.InhibitForReset();
+  Services::PumpDiagnostics::BeforeRestart(stalled);
+  esp_restart();
+}
+
+// U setevyh klientov i ocheredi odin vladelec. Zashchita ne zhdet ih blokirovok.
+void AppRuntime::Supervise(void* arg) {
+  auto* runtime = static_cast<AppRuntime*>(arg);
+  const bool watched = esp_task_wdt_add(nullptr) == ESP_OK;
+  for (;;) {
+    if (runtime->health_.Stalled(millis())) runtime->RestartSafely(true);
+    if (watched) esp_task_wdt_reset();
+    vTaskDelay(pdMS_TO_TICKS(500));
+  }
+}
+
 // Log heap posle init servisov dlya diagnostiki prosadok pamyati.
 static void LogHeap(const char* tag) {
 #if defined(GH_DEBUG_WEB_HEAP)
@@ -99,6 +117,13 @@ void AppRuntime::Init() {
   device_identity_.Init(mac_provider);
   context_.device_id = device_identity_.GetDeviceId();
 
+#if defined(ARDUINO)
+  health_.Progress(millis());
+  if (xTaskCreate(Supervise, "ghSafety", 3584, this, 3, nullptr) != pdPASS) {
+    actuator_module_.InhibitForReset();
+    Util::Logger::Info("[GUARD] supervisor unavailable");
+  }
+#endif
   InitServices();
 #if defined(ARDUINO)
   LogHeap("after_init_services");
@@ -141,6 +166,10 @@ void AppRuntime::Tick() {
   }
 
   pump_diagnostics_.Mark(Stage::Modules);
+#if defined(ARDUINO)
+  now_ms = millis();
+  health_.Progress(now_ms, ota_module_.InstallQueuedForTick());
+#endif
   for (size_t i = 0; i < modules_.size(); ++i) {
     if (modules_[i] != nullptr) {
       modules_[i]->OnTick(context_, now_ms);
@@ -150,6 +179,22 @@ void AppRuntime::Tick() {
   // Povtornyi loop ne daet obrabotke modulei otlozhit vhodjashchuyu stop-komandu.
   pump_diagnostics_.Mark(Stage::Mqtt);
   mqtt_service_.Loop();
+#if defined(ARDUINO)
+  const uint32_t done = millis();
+  health_.Progress(done);
+  if (done - last_health_ms_ >= 1000u) {
+    last_health_ms_ = done;
+    const bool busy = actuator_module_.IsPumpRunning() || ota_module_.BlocksPump() ||
+                      wifi_service_.HasSetupClient();
+    const auto action = health_.Observe(done, wifi_service_.StationOnline(),
+        mqtt_service_.GetStatus() == Services::MqttConnectionStatus::kConnected, busy);
+    if (action == RuntimeHealth::Action::Restart) RestartSafely(false);
+    if (action == RuntimeHealth::Action::Radio) {
+      mqtt_service_.SetWifiReady(false);
+      wifi_service_.RestartRadio(context_);
+    }
+  }
+#endif
 }
 
 void AppRuntime::InitServices() {

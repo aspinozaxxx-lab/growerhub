@@ -82,6 +82,7 @@ class MqttService {
    * Vozvrashaet tekuschee sostoyanie MQTT avtomata.
    */
   MqttConnectionStatus GetStatus() const;
+  uint32_t ConnectionGeneration() const { return connection_generation_; }
   /**
    * Vozvrashaet imya tekushchego sostoyaniya MQTT.
    */
@@ -160,6 +161,7 @@ class MqttService {
   uint32_t last_skip_log_ms_ = 0;
   uint32_t last_subscribe_attempt_ms_ = 0;
   MqttConnectionStatus status_ = MqttConnectionStatus::kNotConfigured;
+  uint32_t connection_generation_ = 0;
   const char* status_reason_ = "mqtt.json missing";
   bool config_ready_ = false;
   MqttCredentialConfig credential_{};

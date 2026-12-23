@@ -3,12 +3,14 @@
 #include <ArduinoJson.h>
 #include <atomic>
 #include <cstdio>
+#include <cstring>
 #include "services/StorageService.h"
 #include "util/Logger.h"
 #if defined(ARDUINO)
 #include <Arduino.h>
 #include <WiFi.h>
 #include <esp_system.h>
+#include <esp_core_dump.h>
 #endif
 
 namespace Services {
@@ -25,6 +27,7 @@ struct Breadcrumb {
 };
 #if defined(ARDUINO)
 RTC_NOINIT_ATTR volatile Breadcrumb crumb;
+RTC_NOINIT_ATTR volatile uint32_t recovery_tag;
 uint32_t Uptime() { return millis(); }
 uint32_t FreeHeap() { return ESP.getFreeHeap(); }
 uint32_t Minimum() { return ESP.getMinFreeHeap(); }
@@ -126,7 +129,44 @@ bool PumpDiagnostics::Load(const char* path, Record& r) {
   return true;
 }
 
+void PumpDiagnostics::BeforeRestart(bool stalled) {
+#if defined(ARDUINO)
+  recovery_tag = stalled ? 0x47485354u : 0x47484e45u;
+#else
+  (void)stalled;
+#endif
+}
+
 void PumpDiagnostics::Init(StorageService& storage) {
+#if defined(ARDUINO)
+  if (esp_reset_reason() == ESP_RST_SW) {
+    if (recovery_tag == 0x47485354u) recovery_ = "loop_stall";
+    if (recovery_tag == 0x47484e45u) recovery_ = "network";
+  }
+  recovery_tag = 0;
+#if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH && CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF
+  // Svodka poslednei avarii mozhet otnositsya k bolee staroi sborke.
+  size_t address = 0, size = 0;
+  esp_core_dump_summary_t summary{};
+  if (esp_core_dump_image_get(&address, &size) == ESP_OK &&
+      esp_core_dump_image_check() == ESP_OK && esp_core_dump_get_summary(&summary) == ESP_OK) {
+    crash_task_ = !std::strncmp(summary.exc_task, "loopTask", 8) ? "loopTask" :
+                  !std::strncmp(summary.exc_task, "wifi", 4) ? "wifi" : "other";
+    std::memcpy(crash_build_, summary.app_elf_sha256, sizeof(crash_build_) - 1);
+    if (std::strspn(crash_build_, "0123456789abcdefABCDEF") != sizeof(crash_build_) - 1) crash_build_[0] = 0;
+#if defined(__XTENSA__)
+    // Smeshcheniya tolko v oblasti koda ESP32. Bez pamyati steka, registrov i argumentov.
+    crash_cause_ = summary.ex_info.exc_cause;
+    crash_corrupt_ = summary.exc_bt_info.corrupted;
+    const auto offset = [this](uint32_t pc) {
+      if (pc >= 0x40000000u && pc < 0x40400000u) crash_offsets_[crash_depth_++] = pc - 0x40000000u;
+    };
+    offset(summary.exc_pc);
+    for (size_t i = 0; i < summary.exc_bt_info.depth && i < 16; ++i) offset(summary.exc_bt_info.bt[i]);
+#endif
+  }
+#endif
+#endif
   storage_ = &storage;
   last_ = incident_ = Record{};
   active_ = false;
@@ -232,8 +272,24 @@ void PumpDiagnostics::Finish(End result, uint32_t cut_ms) {
   Util::Logger::Info(line);
 }
 
-bool PumpDiagnostics::Report(char* out, size_t capacity, bool ready, bool on) const {
-  StaticJsonDocument<1536> doc;
+bool PumpDiagnostics::Report(char* out, size_t capacity, bool ready, bool on, bool pin, bool ota) const {
+  StaticJsonDocument<2304> doc;
+  doc["recovery"] = recovery_;
+  if (crash_task_) {
+    doc["saved_crash_task"] = crash_task_;
+    doc["saved_crash_build"] = crash_build_;
+#if defined(ARDUINO) && defined(__XTENSA__)
+    doc["saved_crash_cause"] = crash_cause_;
+    doc["trace_corrupt"] = crash_corrupt_;
+    auto pcs = doc.createNestedArray("code_offsets");
+    for (size_t i = 0; i < crash_depth_; ++i) pcs.add(crash_offsets_[i]);
+#endif
+  }
+#if defined(ARDUINO)
+  doc["stack_min"] = uxTaskGetStackHighWaterMark(nullptr);
+#endif
+  doc["pin_active"] = pin;
+  doc["ota_blocks_pump"] = ota;
   doc["reset"] = ResetName(Reset());
   doc["uptime_s"] = Uptime() / 1000;
   doc["heap"] = FreeHeap();

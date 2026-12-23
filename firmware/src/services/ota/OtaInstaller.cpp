@@ -157,9 +157,14 @@ OtaInstallResult PlatformOtaInstaller::Install(const char* url, const char* sha2
   WiFiClient* stream = http.getStreamPtr();
   int remaining = content_length;
   uint32_t last_data_ms = millis();
+  const uint32_t started_ms = last_data_ms;
   OtaInstallResult result = OtaInstallResult::kOk;
 
   while (remaining > 0) {
+    if (millis() - started_ms >= 120000u) {
+      result = OtaInstallResult::kDownloadFailed;
+      break;
+    }
     const size_t available = stream->available();
     if (available == 0) {
       if (!http.connected() || millis() - last_data_ms > 30000) {

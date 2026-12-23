@@ -137,7 +137,8 @@ void BrokerSelection::SetMode(BrokerMode mode) {
   PreferLocal();
 }
 
-void BrokerSelection::LocalAttemptFailed(bool has_cloud_credentials) {
+void BrokerSelection::LocalAttemptFailed(bool has_cloud_credentials, bool pump_active) {
+  if (pump_active) return;
   if (mode_ == BrokerMode::kReliable && has_cloud_credentials &&
       ++local_failures_ >= kFailuresBeforeFallback) fallback_ = true;
 }

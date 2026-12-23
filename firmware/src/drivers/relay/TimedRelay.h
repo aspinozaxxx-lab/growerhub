@@ -22,8 +22,10 @@ class TimedRelay {
   bool Pulse(uint32_t duration_ms);
   State Refresh(uint32_t now_ms);
   State Stop();
+  void InhibitForReset();
   uint32_t CutAfterMs() const { return elapsed_us_ / 1000u; }
   bool Running() const { return state_ == State::On; }
+  bool PinActive() const;
   bool Ready() const;
 
 #if defined(UNIT_TEST)
@@ -53,6 +55,7 @@ class TimedRelay {
   volatile bool irq_seen_ = false;
   volatile uint32_t irq_us_ = 0;
   volatile State state_ = State::Idle;
+  volatile bool inhibited_ = false;
   uint32_t start_us_ = 0;
   volatile uint32_t elapsed_us_ = 0;
   uint32_t limit_us_ = 0;

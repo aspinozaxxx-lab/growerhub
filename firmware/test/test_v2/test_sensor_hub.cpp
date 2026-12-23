@@ -115,6 +115,10 @@ void test_sensor_hub_pump_block() {
   pump_stop.value = 31000;
   hub.OnEvent(ctx, pump_stop);
 
+  hub.OnTick(ctx, 31000);
+  hub.OnTick(ctx, 32999);
+  TEST_ASSERT_TRUE(scanner->IsDetected(0));
+  hub.OnTick(ctx, 33000);
   RunTick(scheduler, hub, ctx, 35000);
   RunTick(scheduler, hub, ctx, 40000);
   RunTick(scheduler, hub, ctx, 45000);
@@ -151,7 +155,43 @@ void test_sensor_hub_pauses_dht_while_pump_runs() {
   pump_stop.type = Core::EventType::kPumpStopped;
   hub.OnEvent(ctx, pump_stop);
   hub.OnTick(ctx, 11001);
+  TEST_ASSERT_EQUAL_INT(1, g_dht_read_count);
+  hub.OnTick(ctx, 13001);
   TEST_ASSERT_EQUAL_INT(2, g_dht_read_count);
+}
+
+void test_dht_capture_deadline_and_checksum() {
+  using Sensor = Drivers::Dht22Sensor;
+  using Error = Sensor::ReadError;
+  TEST_ASSERT_FALSE(Config::GetHardwareProfile().dht_auto_reboot_on_fail);
+  float t = 0, rh = 0;
+  uint32_t us = 0;
+  uint16_t pulses[83]{};
+  auto capture = [&](bool high) {
+    return Sensor::SimulateFrame(pulses, high, UINT32_MAX-900, t, rh, us);
+  };
+  TEST_ASSERT_TRUE(capture(true) == Error::kNoResponse);
+  TEST_ASSERT_TRUE(us <= 152);
+  TEST_ASSERT_TRUE(capture(false) == Error::kTimeout);
+  TEST_ASSERT_TRUE(us <= 152);
+  pulses[0] = 30;
+  pulses[1] = pulses[2] = 80;
+  const uint8_t bytes[] = {2, 13, 128, 45, 188};
+  for (int bit = 0; bit < 40; ++bit) {
+    pulses[3 + bit * 2] = 50;
+    pulses[4 + bit * 2] = (bytes[bit / 8] & (128 >> (bit % 8))) ? 70 : 26;
+  }
+  TEST_ASSERT_TRUE(capture(false) == Error::kNone);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, -4.5f, t);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 52.5f, rh);
+  pulses[82] = 70;
+  TEST_ASSERT_TRUE(capture(false) == Error::kChecksum);
+  pulses[13] = 60000;
+  TEST_ASSERT_TRUE(capture(false) == Error::kTimeout);
+  TEST_ASSERT_TRUE(us < 1100);
+  for (unsigned i = 3; i < 83; ++i) pulses[i] = 85;
+  TEST_ASSERT_TRUE(capture(false) == Error::kTimeout);
+  TEST_ASSERT_TRUE(us <= 6002);
 }
 
 // Proverka state payload dlya soil i DHT.
@@ -415,13 +455,20 @@ void test_state_publishes_on_pump_transition() {
 
   state.OnTick(ctx, 1002);
   TEST_ASSERT_EQUAL_INT(2, g_publish_count);
+  mqtt.SetConnectedForTests(false);
+  state.OnTick(ctx, 1003);
+  TEST_ASSERT_EQUAL_INT(2, g_publish_count);
+  mqtt.SetConnectedForTests(true);
+  state.OnTick(ctx, 1004);
+  TEST_ASSERT_EQUAL_INT(3, g_publish_count);
+  TEST_ASSERT_NOT_NULL(std::strstr(g_state_payload, "\"pump\":{\"status\":\"on\""));
 
   actuator.StopPump("transition");
   Core::Event pump_stop{};
   pump_stop.type = Core::EventType::kPumpStopped;
   state.OnEvent(ctx, pump_stop);
-  state.OnTick(ctx, 1003);
-  TEST_ASSERT_EQUAL_INT(3, g_publish_count);
+  state.OnTick(ctx, 1005);
+  TEST_ASSERT_EQUAL_INT(4, g_publish_count);
   TEST_ASSERT_NOT_NULL(std::strstr(g_state_payload, "\"pump\":{\"status\":\"off\""));
 }
 

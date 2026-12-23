@@ -61,6 +61,9 @@ class WiFiService {
   WiFiNetworkList GetPreferredNetworks() const;
   bool OpenOwnerSetup(char (&key)[33]);
   bool IsOwnerApActive() const { return ap_started_ && owner_ap_; }
+  bool StationOnline() const;
+  bool HasSetupClient() const;
+  void RestartRadio(Core::Context& ctx);
   /**
    * Parsit wifi.json v spisok setei.
    */
@@ -90,6 +93,7 @@ class WiFiService {
   WiFiNetworkList preferred_{};
   size_t sta_index_ = 0;
   uint32_t last_attempt_ms_ = 0;
+  uint32_t last_ap_check_ms_ = 0;
   StaState sta_state_ = StaState::kIdle;
   char last_attempt_ssid_[kWifiSsidMaxLen + 1] = {};
   // Bufer konfiguracii v staticheskoj pamyati, chtoby ne perepolnyat stack ESP32.

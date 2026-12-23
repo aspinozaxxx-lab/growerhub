@@ -14,6 +14,7 @@
 
 #include "config/HardwareProfile.h"
 #include "core/EventQueue.h"
+#include "modules/ActuatorModule.h"
 #include "services/StorageService.h"
 #include "services/PumpDiagnostics.h"
 #include "services/wifi/BuiltinWifiDefaults.h"
@@ -33,7 +34,7 @@
 
 namespace Services {
 
-static const uint32_t kStaAttemptIntervalMs = 5000;
+static const uint32_t kStaAttemptIntervalMs = 10000;
 static const char* kApPassword = "grovika123";
 
 #if defined(ARDUINO)
@@ -389,29 +390,51 @@ void WiFiService::Init(Core::Context& ctx) {
     }
     Util::Logger::Info(log_buf);
   }
-#endif
+  StartStaConnect(millis());
+#else
   StartStaConnect(0);
+#endif
+}
+
+bool WiFiService::StationOnline() const {
+#if defined(ARDUINO)
+  return WiFi.status() == WL_CONNECTED && uint32_t(WiFi.localIP()) != 0;
+#else
+  return false;
+#endif
+}
+
+bool WiFiService::HasSetupClient() const {
+#if defined(ARDUINO)
+  return WiFi.softAPgetStationNum() != 0;
+#else
+  return false;
+#endif
+}
+
+void WiFiService::RestartRadio(Core::Context& ctx) {
+#if defined(ARDUINO)
+  WiFi.mode(WIFI_OFF);
+#endif
+  Init(ctx);
 }
 
 void WiFiService::Loop(Core::Context& ctx, uint32_t now_ms) {
   (void)ctx;
 #if defined(ARDUINO)
-  const int status = static_cast<int>(WiFi.status());
-  if (status != last_status_) {
-    if (status == WL_CONNECTED) {
-      if (event_queue_) {
-        Core::Event event{};
-        event.type = Core::EventType::kWifiStaUp;
-        event_queue_->Push(event);
-      }
-    } else if (last_status_ == WL_CONNECTED) {
-      if (event_queue_) {
-        Core::Event event{};
-        event.type = Core::EventType::kWifiStaDown;
-        event_queue_->Push(event);
-      }
+  if (now_ms - last_ap_check_ms_ >= 15000u) {
+    last_ap_check_ms_ = now_ms;
+    if ((!ctx.actuator || !ctx.actuator->IsPumpRunning()) &&
+        (!ap_started_ || !(WiFi.getMode() & WIFI_AP) || !uint32_t(WiFi.softAPIP()))) {
+      StartAccessPoint();
     }
-    last_status_ = status;
+  }
+  const int status = StationOnline() ? WL_CONNECTED : WL_DISCONNECTED;
+  if (status != last_status_) {
+    Core::Event event{};
+    event.type = status == WL_CONNECTED ? Core::EventType::kWifiStaUp : Core::EventType::kWifiStaDown;
+    // Pri polnoi ocheredi povtorit uvedomlenie na sleduyushchem vitke.
+    if (event_queue_ && event_queue_->Push(event)) last_status_ = status;
   }
 
   if (status == WL_CONNECTED) {
@@ -442,7 +465,7 @@ void WiFiService::OnEvent(Core::Context& ctx, const Core::Event& event) {
 #if defined(ARDUINO)
   // Razryvaem tolko STA-soedinenie, ne otklyuchaya radio i lokalnuyu AP.
   WiFi.disconnect(false);
-  StartStaConnect(0);
+  StartStaConnect(millis());
 #endif
 }
 

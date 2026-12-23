@@ -53,6 +53,7 @@ class OtaModule : public Core::Module {
    */
   void MarkPending(uint32_t now_ms);
   bool BlocksPump() const;
+  bool InstallQueuedForTick() const { return pending_result_ == PendingResult::kQueued; }
 
   /**
    * Zagruzhaet i ustanavlivaet OTA po proverennoy komande.

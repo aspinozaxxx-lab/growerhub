@@ -14,6 +14,7 @@
 #include "core/EventQueue.h"
 #include "core/Module.h"
 #include "core/Scheduler.h"
+#include "core/RuntimeHealth.h"
 #include "modules/ActuatorModule.h"
 #include "modules/CommandRouterModule.h"
 #include "modules/OtaModule.h"
@@ -41,6 +42,12 @@ class AppRuntime {
   void Tick();
 
  private:
+  RuntimeHealth health_;
+  uint32_t last_health_ms_ = 0;
+#if defined(ARDUINO)
+  static void Supervise(void* arg);
+  void RestartSafely(bool stalled);
+#endif
   Scheduler scheduler_;
   EventQueue event_queue_;
   Context context_;

@@ -3,6 +3,10 @@
 - fix(ota): podtverzhdenie obraza posle proverki taymera i MQTTS, zapret starta vo vremya obnovleniya.
 - diag(pump): poslednii impuls i sboy dostupny lokalno cherez /diagnostics i GH DIAG.
 - fix(diag): registraciya prichiny razryva Wi-Fi na esp32dev i esp32c3_supermini.
+- fix(mqtt): povtornoe podklyuchenie k tomu zhe brokeru pri polive, ogranichenie ozhidaniya TLS i srazu aktualnyi state.
+- fix(runtime): otdelnyi nadzor za ciklom, povtor sobytiya Wi-Fi pri polnoi ocheredi i vosstanovlenie radio.
+- diag(pump): uroven na pine MOSFET, sostoyanie OTA i sokrashchennaya svodka poslednego sboya.
+- fix(dht22): chtenie bez otklyucheniya preryvanii, odin taimaut na kadr, bez perezagruzki platy pri oshibke datchika.
 
 ## 2026-11-30
 - fix(ota): sutocnyj nomer reliza odinakov v raznyh chasovyh pojasah sborshchikov.

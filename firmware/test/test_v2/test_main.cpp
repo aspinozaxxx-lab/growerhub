@@ -2,6 +2,9 @@
 
 void test_pump_timeout();
 void test_guard_finite_waveform();
+void test_dht_capture_deadline_and_checksum();
+void test_supervisor_deadlines_and_stop();
+void test_supervisor_network_recovery();
 void test_guard_interrupt_without_main_loop();
 void test_guard_short_pulse_and_wrap();
 void test_guard_pulses_cannot_be_extended();
@@ -81,6 +84,9 @@ int main(int argc, char** argv) {
   UNITY_BEGIN();
   RUN_TEST(test_pump_timeout);
   RUN_TEST(test_guard_finite_waveform);
+  RUN_TEST(test_dht_capture_deadline_and_checksum);
+  RUN_TEST(test_supervisor_deadlines_and_stop);
+  RUN_TEST(test_supervisor_network_recovery);
   RUN_TEST(test_guard_interrupt_without_main_loop);
   RUN_TEST(test_guard_short_pulse_and_wrap);
   RUN_TEST(test_guard_pulses_cannot_be_extended);

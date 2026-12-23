@@ -38,7 +38,7 @@ inline const HardwareProfile& GetHardwareProfile() {
       {4, false, 5, false, {34}, 15},
       1,
       true,
-      true,
+      false,
       3600000,
       60};
 #if defined(GH_HW_PROFILE_ESP32C3_SUPERMINI)

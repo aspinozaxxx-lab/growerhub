@@ -46,7 +46,9 @@ void StateModule::OnTick(Core::Context& ctx, uint32_t now_ms) {
     return;
   }
 
-  const bool publish_due = publish_requested_ || last_publish_ms_ == 0 ||
+  const bool reconnected = mqtt_->ConnectionGeneration() != published_connection_;
+  const bool pump = actuator_->IsPumpRunning();
+  const bool publish_due = reconnected || pump != published_pump_ || publish_requested_ || last_publish_ms_ == 0 ||
       now_ms - last_publish_ms_ >= kHeartbeatIntervalMs;
   if (!publish_due) {
     return;
@@ -56,6 +58,8 @@ void StateModule::OnTick(Core::Context& ctx, uint32_t now_ms) {
     return;
   }
   if (PublishState(true)) {
+    published_pump_ = pump;
+    published_connection_ = mqtt_->ConnectionGeneration();
     last_publish_ms_ = now_ms;
     last_publish_failure_ms_ = 0;
     publish_requested_ = false;

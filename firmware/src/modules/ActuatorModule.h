@@ -67,6 +67,8 @@ class ActuatorModule : public Core::Module {
    */
   bool IsPumpRunning() const;
   bool GuardReady() const;
+  bool PumpPinActive() const { return pump_relay_.PinActive(); }
+  void InhibitForReset() { pump_relay_.InhibitForReset(); }
 #if defined(UNIT_TEST)
   Drivers::TimedRelay& RelayForTests() { return pump_relay_; }
 #endif

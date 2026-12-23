@@ -30,7 +30,7 @@ struct LocalBrokerProfile {
 class BrokerSelection {
  public:
   void SetMode(BrokerMode mode);
-  void LocalAttemptFailed(bool has_cloud_credentials);
+  void LocalAttemptFailed(bool has_cloud_credentials, bool pump_active = false);
   void Connected();
   void PreferLocal();
   bool UsesLocal() const;

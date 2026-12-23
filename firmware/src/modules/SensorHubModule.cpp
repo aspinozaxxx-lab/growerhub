@@ -13,6 +13,7 @@
 #include "core/Context.h"
 #include "core/EventQueue.h"
 #include "core/Scheduler.h"
+#include "modules/ActuatorModule.h"
 #include "services/MqttService.h"
 #include "services/TimeService.h"
 #include "services/Topics.h"
@@ -72,22 +73,27 @@ void SensorHubModule::OnEvent(Core::Context& ctx, const Core::Event& event) {
 }
 
 void SensorHubModule::OnTick(Core::Context& ctx, uint32_t now_ms) {
-  (void)ctx;
-  if (dht_enabled_ && !pump_blocked_) {
-    if (last_dht_read_ms_ == 0 || now_ms - last_dht_read_ms_ >= kDhtReadIntervalMs) {
-      ReadDht(now_ms);
-      last_dht_read_ms_ = now_ms;
-    }
+  // Sveryaem vyhod i pri potere sobytiya v polnoi ocheredi.
+  if (ctx.actuator && ctx.actuator->IsPumpRunning()) {
+    pump_blocked_ = true;
+    rescan_pending_ = false;
+  } else if (ctx.actuator && pump_blocked_) {
+    pump_blocked_ = false;
+    rescan_pending_ = true;
+    rescan_at_ms_ = 0;
   }
-
+  if (pump_blocked_) return;
   if (rescan_pending_) {
     if (rescan_at_ms_ == 0) {
       rescan_at_ms_ = now_ms + kRescanDelayMs;
     }
-    if (now_ms >= rescan_at_ms_) {
-      rescan_pending_ = false;
-      ScanNow(now_ms);
-    }
+    if (static_cast<int32_t>(now_ms - rescan_at_ms_) < 0) return;
+    rescan_pending_ = false;
+    ScanNow(now_ms);
+  }
+  if (dht_enabled_ && (!last_dht_read_ms_ || now_ms - last_dht_read_ms_ >= kDhtReadIntervalMs)) {
+    ReadDht(now_ms);
+    last_dht_read_ms_ = now_ms;
   }
 
   if (dht_reboot_pending_ && !pump_blocked_) {
@@ -140,7 +146,8 @@ Drivers::Dht22Sensor* SensorHubModule::GetDhtSensor() {
 #endif
 
 void SensorHubModule::ScanTask(Core::Context& ctx, uint32_t now_ms) {
-  if (!ctx.sensor_hub) {
+  if (!ctx.sensor_hub || ctx.sensor_hub->rescan_pending_ ||
+      (ctx.actuator && ctx.actuator->IsPumpRunning())) {
     return;
   }
   ctx.sensor_hub->ScanNow(now_ms);

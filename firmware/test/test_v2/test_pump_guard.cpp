@@ -5,12 +5,49 @@
 
 #include "core/Context.h"
 #include "core/EventQueue.h"
+#include "core/RuntimeHealth.h"
 #include "modules/ActuatorModule.h"
 #include "services/PumpDiagnostics.h"
 #include "services/StorageService.h"
 
 using Guard = Drivers::TimedRelay;
 using Diag = Services::PumpDiagnostics;
+
+void test_supervisor_deadlines_and_stop() {
+  Core::RuntimeHealth health;
+  const uint32_t t = UINT32_MAX - 10000;
+  health.Progress(t);
+  TEST_ASSERT_FALSE(health.Stalled(t + 44999));
+  TEST_ASSERT_TRUE(health.Stalled(t + 45000));
+  health.Progress(t, true);
+  TEST_ASSERT_FALSE(health.Stalled(t + 179999));
+  TEST_ASSERT_TRUE(health.Stalled(t + 180000));
+  Guard output;
+  output.Init(4, false);
+  TEST_ASSERT_TRUE(output.Pulse(180000));
+  output.InhibitForReset();
+  TEST_ASSERT_FALSE(output.Ready());
+  TEST_ASSERT_TRUE(output.Stop() == Guard::State::Fault);
+  TEST_ASSERT_FALSE(output.Pulse(1000));
+}
+
+void test_supervisor_network_recovery() {
+  using Action = Core::RuntimeHealth::Action;
+  Core::RuntimeHealth h;
+  TEST_ASSERT_TRUE(h.Observe(800000, false, false, false) == Action::None);
+  const uint32_t t = UINT32_MAX - 150000;
+  h.Observe(t, true, true, false);
+  h.Observe(t + 120000, true, true, false);
+  TEST_ASSERT_TRUE(h.RestartArmed());
+  TEST_ASSERT_TRUE(h.Observe(t + 210000, false, false, true) == Action::None);
+  TEST_ASSERT_TRUE(h.Observe(t + 211000, false, false, false) == Action::Radio);
+  TEST_ASSERT_TRUE(h.Observe(t + 212000, false, false, false) == Action::None);
+  TEST_ASSERT_TRUE(h.Observe(t + 420000, true, false, true) == Action::None);
+  TEST_ASSERT_TRUE(h.Observe(t + 421000, true, false, false) == Action::Restart);
+  TEST_ASSERT_TRUE(h.Observe(t + 850000, true, false, false) == Action::None);
+  h.Observe(t + 851000, true, true, false);
+  TEST_ASSERT_TRUE(h.Observe(t + 1300000, true, false, false) == Action::None);
+}
 
 void test_guard_finite_waveform() {
   uint32_t words[Guard::kWordCount]{};

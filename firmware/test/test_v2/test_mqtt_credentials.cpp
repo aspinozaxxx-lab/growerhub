@@ -124,6 +124,8 @@ void test_local_broker_separates_autonomy_fallback_and_manual_recovery() {
   restarted.SetWifiReady(true);
   TEST_ASSERT_EQUAL_STRING("CONNECTING", restarted.GetStatusName());
   selection.SetMode(restarted.GetBrokerMode());
+  for (int i = 0; i < 10; ++i) selection.LocalAttemptFailed(true, true);
+  TEST_ASSERT_TRUE(selection.UsesLocal());
   for (int i = 0; i < 3; ++i) selection.LocalAttemptFailed(true);
   TEST_ASSERT_TRUE(selection.IsCloudFallback());
   selection.PreferLocal();

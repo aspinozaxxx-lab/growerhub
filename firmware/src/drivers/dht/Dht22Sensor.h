@@ -9,10 +9,6 @@
 
 #include <cstdint>
 
-#if defined(ARDUINO)
-class DHT;
-#endif
-
 namespace Drivers {
 
 class Dht22Sensor {
@@ -76,6 +72,8 @@ class Dht22Sensor {
    * @param error Kod oshibki, kotoryi nado vernut pri neudachnom chtenii.
    */
   void SetForcedErrorForTests(ReadError error);
+  static ReadError SimulateFrame(const uint16_t (&widths)[83], bool stuck_high, uint32_t start,
+                                 float& temperature, float& humidity, uint32_t& elapsed);
 #endif
 
  private:
@@ -90,7 +88,7 @@ class Dht22Sensor {
   ReadError last_error_ = ReadError::kNone;
 
 #if defined(ARDUINO)
-  ::DHT* dht_ = nullptr;
+  bool initialized_ = false;
 #endif
 
 #if defined(UNIT_TEST)
