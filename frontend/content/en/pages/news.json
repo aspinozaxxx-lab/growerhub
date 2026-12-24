@@ -12,6 +12,7 @@
     "article_update": "Guide update"
   },
   "entries": [
+    {"id":"grovika-wifi-name","published_at":"2026-12-24","kind":"fix","text":"Grovika now shows which Wi-Fi network it is connected to. The saved network list shows names only. Over-the-air updates keep saved networks and passwords on the device."},
     {"id":"grovika-pump-cutoff","published_at":"2026-12-23","kind":"fix","text":"With the new firmware, Grovika can reconnect to the server during watering. A separate timer cuts the pump control signal if the program stalls. We also fixed a crash when reading temperature and humidity. Before updating, save your network in Grovika’s Wi-Fi settings."},
     {"id":"combined-climate-airflow","published_at":"2026-12-21","kind":"feature","article_id":"obduv-po-temperature-i-vlazhnosti"},
     {"id":"farm-cloud-home-switch","published_at":"2026-12-06","kind":"feature","article_id":"perekluchenie-fermy-oblako-dom"},

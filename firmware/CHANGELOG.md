@@ -1,4 +1,7 @@
-﻿## 2026-12-23
+﻿## 2026-12-24
+- fix(wifi): stranica nastroek pokazyvaet tekushchuyu set STA i obnovlyaet ee pri perepodklyuchenii bez peredachi sohranennyh parolei.
+
+## 2026-12-23
 - fix(relay): nezavisimaya ot osnovnogo cikla otsechka po vremeni i zavisaniyu, konechnyi impuls RMT na esp32dev.
 - fix(ota): podtverzhdenie obraza posle proverki taymera i MQTTS, zapret starta vo vremya obnovleniya.
 - diag(pump): poslednii impuls i sboy dostupny lokalno cherez /diagnostics i GH DIAG.

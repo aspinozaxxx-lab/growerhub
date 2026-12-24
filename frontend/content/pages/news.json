@@ -12,6 +12,7 @@
     "article_update": "Обновление статьи"
   },
   "entries": [
+    {"id":"grovika-wifi-name","published_at":"2026-12-24","kind":"fix","text":"В настройках Гровики теперь видно, к какой сети Wi-Fi она подключена. В списке сохранённых сетей видны только названия. При обновлении по воздуху сохранённые сети и пароли остаются на устройстве."},
     {"id":"grovika-pump-cutoff","published_at":"2026-12-23","kind":"fix","text":"В новой прошивке Гровика восстанавливает связь с сервером даже во время полива. Если программа зависнет, отдельный таймер отключит сигнал насоса. Исправили сбой при чтении температуры и влажности. Перед обновлением сохраните свою сеть в настройках Wi-Fi Гровики."},
     {"id":"combined-climate-airflow","published_at":"2026-12-21","kind":"feature","article_id":"obduv-po-temperature-i-vlazhnosti"},
     {"id":"farm-cloud-home-switch","published_at":"2026-12-06","kind":"feature","article_id":"perekluchenie-fermy-oblako-dom"},

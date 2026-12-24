@@ -457,20 +457,22 @@ void WebConfigService::Init(Core::Context& ctx) {
 
   server_->on("/", HTTP_GET, [this]() {
     LogHeap("web_before_render");
+    server_->sendHeader("Cache-Control", "no-store");
     const bool sta_connected = WiFi.status() == WL_CONNECTED;
-    String ip;
-    if (sta_connected) {
-      ip = WiFi.localIP().toString();
-    }
     String wifi_line = "Wi-Fi: ";
-    wifi_line += sta_connected ? "подключено" : "нет подключения";
-    wifi_line += " (IP=";
     if (sta_connected) {
-      wifi_line += ip;
+      // Imya ot routera vstavlyaetsya tolko kak tekst vnutri HTML.
+      String name = WiFi.SSID();
+      name.replace("&", "&amp;");
+      name.replace("<", "&lt;");
+      name.replace(">", "&gt;");
+      wifi_line += name.length() ? name : String("подключено");
+      wifi_line += " (IP=";
+      wifi_line += WiFi.localIP().toString();
+      wifi_line += ")";
     } else {
-      wifi_line += "-";
+      wifi_line += "нет подключения";
     }
-    wifi_line += ")";
 
     String device_line = "ID устройства: ";
     device_line += device_id_ ? device_id_ : "неизвестно";
@@ -533,6 +535,7 @@ void WebConfigService::Init(Core::Context& ctx) {
   });
 
   server_->on("/app.js", HTTP_GET, [this]() {
+    server_->sendHeader("Cache-Control", "no-store");
     server_->send(200, "application/javascript", Website::Js());
   });
 
@@ -654,34 +657,33 @@ void WebConfigService::Init(Core::Context& ctx) {
   });
 
   server_->on("/status", HTTP_GET, [this]() {
-    char payload[512];
+    server_->sendHeader("Cache-Control", "no-store");
     const bool sta_connected = WiFi.status() == WL_CONNECTED;
     const bool ap_active = (WiFi.getMode() & WIFI_AP) != 0;
-    String sta_ip = WiFi.localIP().toString();
-    String ap_ip = WiFi.softAPIP().toString();
-    String active_ap_ssid = ap_active ? WiFi.softAPSSID() : String();
-    const char* device_id = device_id_ ? device_id_ : "GROVIKA_UNKNOWN";
-    std::snprintf(payload,
-                  sizeof(payload),
-                  "{\"device_id\":\"%s\",\"sta_connected\":%s,\"sta_ip\":\"%s\","
-                  "\"clock_valid\":%s,\"uptime_s\":%lu,\"ap_active\":%s,\"ap_ssid\":\"%s\",\"ap_ip\":\"%s\","
-                  "\"ap_stations\":%u,\"wifi_channel\":%d,\"mqtt\":{\"status\":\"%s\","
-                  "\"reason\":\"%s\",\"host\":\"%s\",\"port\":%u,\"tls\":true}}",
-                  device_id,
-                  sta_connected ? "true" : "false",
-                  sta_ip.c_str(),
-                  time_ && time_->HasValidTime() ? "true" : "false",
-                  static_cast<unsigned long>(millis() / 1000),
-                  ap_active ? "true" : "false",
-                  active_ap_ssid.c_str(),
-                  ap_ip.c_str(),
-                  static_cast<unsigned int>(WiFi.softAPgetStationNum()),
-                  WiFi.channel(),
-                  mqtt_ ? mqtt_->GetStatusName() : "NOT_CONFIGURED",
-                  mqtt_ ? mqtt_->GetStatusReason() : "mqtt service unavailable",
-                  mqtt_ ? mqtt_->GetHost() : "growerhub.ru",
-                  static_cast<unsigned int>(mqtt_ ? mqtt_->GetPort() : 8883));
-    server_->send(200, "application/json", payload);
+    StaticJsonDocument<768> doc;
+    doc["device_id"] = device_id_ ? device_id_ : "GROVIKA_UNKNOWN";
+    doc["sta_connected"] = sta_connected;
+    doc["sta_ssid"] = sta_connected ? WiFi.SSID() : String();
+    doc["sta_ip"] = WiFi.localIP().toString();
+    doc["clock_valid"] = time_ && time_->HasValidTime();
+    doc["uptime_s"] = millis() / 1000;
+    doc["ap_active"] = ap_active;
+    doc["ap_ssid"] = ap_active ? WiFi.softAPSSID() : String();
+    doc["ap_ip"] = WiFi.softAPIP().toString();
+    doc["ap_stations"] = WiFi.softAPgetStationNum();
+    doc["wifi_channel"] = WiFi.channel();
+    auto mqtt = doc.createNestedObject("mqtt");
+    mqtt["status"] = mqtt_ ? mqtt_->GetStatusName() : "NOT_CONFIGURED";
+    mqtt["reason"] = mqtt_ ? mqtt_->GetStatusReason() : "mqtt service unavailable";
+    mqtt["host"] = mqtt_ ? mqtt_->GetHost() : "growerhub.ru";
+    mqtt["port"] = mqtt_ ? mqtt_->GetPort() : 8883;
+    mqtt["tls"] = true;
+    if (doc.overflowed() || measureJson(doc) >= sizeof(wifi_json_buf_)) {
+      server_->send(500, "application/json", "{}");
+      return;
+    }
+    serializeJson(doc, wifi_json_buf_, sizeof(wifi_json_buf_));
+    server_->send(200, "application/json", wifi_json_buf_);
   });
 
   server_->begin();

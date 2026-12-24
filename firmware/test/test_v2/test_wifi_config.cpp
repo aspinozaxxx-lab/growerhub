@@ -35,6 +35,22 @@ void test_wifi_config_codec_storage() {
   TEST_ASSERT_TRUE(storage.ReadFile("/cfg/wifi.json", stored, sizeof(stored)));
   TEST_ASSERT_EQUAL_STRING(json, stored);
   TEST_ASSERT_TRUE(Util::ValidateWifiConfig(stored));
+
+  // Novaya zagruzka s tem zhe razdelom nastroek i drugoi setyu v pamyati ESP32.
+  Core::Context boot{};
+  Services::StorageService mounted;
+  Services::WiFiService wifi;
+  boot.storage = &mounted;
+  mounted.SetRootForTests("test/tmp/test_storage_wifi_config");
+  mounted.Init(boot);
+  wifi.Init(boot);
+  wifi.SetStationForTests("OldExample", "fixture-key");
+  const auto saved = wifi.GetPreferredNetworks();
+  TEST_ASSERT_EQUAL_UINT(2, saved.count);
+  for (size_t i = 0; i < saved.count; ++i) {
+    TEST_ASSERT_EQUAL_STRING(ssids[i], saved.entries[i].ssid);
+    TEST_ASSERT_EQUAL_STRING(passwords[i], saved.entries[i].password);
+  }
 }
 
 void test_wifi_config_codec_invalid() {
@@ -153,6 +169,10 @@ void test_webconfig_content_is_russian() {
 
   TEST_ASSERT_NOT_NULL(std::strstr(html, "Настройка Wi-Fi"));
   TEST_ASSERT_NOT_NULL(std::strstr(html, "Состояние"));
+  TEST_ASSERT_NOT_NULL(std::strstr(html, "id=\"wifi-status\""));
+  TEST_ASSERT_NOT_NULL(std::strstr(js, "wifiEl.textContent = s.sta_connected"));
+  TEST_ASSERT_NOT_NULL(std::strstr(js, "s.sta_ssid"));
+  TEST_ASSERT_NULL(std::strstr(js, "s.ap_ssid"));
   TEST_ASSERT_NOT_NULL(std::strstr(html, "Пароль сети"));
   TEST_ASSERT_NOT_NULL(std::strstr(html, "Сохранённые сети"));
   TEST_ASSERT_NOT_NULL(std::strstr(js, "Сохранённых сетей нет"));
