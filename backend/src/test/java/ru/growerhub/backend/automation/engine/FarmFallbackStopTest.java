@@ -23,8 +23,41 @@ import ru.growerhub.backend.automation.jpa.FarmExecutionEntity;
 import ru.growerhub.backend.automation.jpa.FarmExecutionRepository;
 import ru.growerhub.backend.common.config.LocalFarmSettings;
 import ru.growerhub.backend.common.contract.DomainException;
+import ru.growerhub.backend.pump.contract.WateringExchange;
+import ru.growerhub.backend.automation.jpa.AutomationBoxEntity;
 
 class FarmFallbackStopTest {
+    @Test
+    void homeWateringIsOnlyVisibleForItsZoneAndExpiresOnLostContactOrExecutorChange(@TempDir Path temp) {
+        var farms=mock(FarmExecutionRepository.class);
+        var clock=mock(Clock.class);
+        var now=java.time.Instant.parse("2026-01-03T08:30:00Z");
+        when(clock.instant()).thenReturn(now);
+        var f=new FarmExecutionEntity();
+        f.farmId=7; f.generation=UUID.randomUUID(); f.mode="reliability"; f.authority="local"; f.revision=3;
+        when(farms.findById(7)).thenReturn(Optional.of(f));
+        var service=new FarmExecutionService(farms,null,null,null,null,new LocalFarmSettings(false,false),clock,temp.resolve("barrier"));
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"exchangePeriod",java.time.Duration.ofSeconds(10));
+        var box=mock(AutomationBoxEntity.class);
+        var zone=UUID.randomUUID();
+        when(box.getRoomId()).thenReturn(7);
+        when(box.getFarmLinkId()).thenReturn(UUID.randomUUID());
+        var live=new WateringExchange.Live(zone,"running",java.time.LocalDateTime.ofInstant(now,java.time.ZoneOffset.UTC),8);
+        var report=new WateringExchange.Page(f.generation,3,0,List.of(),List.of(live),List.of());
+        service.rememberWatering(f,report);
+        assertThat(service.liveWatering(box)).isNull();
+        when(box.getFarmLinkId()).thenReturn(zone);
+        assertThat(service.liveWatering(box)).isEqualTo(live);
+        when(clock.instant()).thenReturn(now.plusSeconds(20));
+        assertThat(service.liveWatering(box)).isNull();
+        service.rememberWatering(f,report);
+        f.standbyEpoch++;
+        assertThat(service.liveWatering(box)).isNull();
+        f.standbyPhase="cloud";
+        assertThrows(DomainException.class,()->service.wateringScope(f,3));
+        assertThrows(DomainException.class,()->service.settingsCloud(7,"x".repeat(43),f.generation));
+    }
+
     @Test
     void reserveNeedsWitnessAndRejectsLateGrantsAndOfflineStarts(@TempDir Path temp) throws Exception {
         var farms=mock(FarmExecutionRepository.class);

@@ -680,7 +680,8 @@ public class PumpSessionService {
                 nextBeforeId,
                 active,
                 measuredTotal,
-                estimatedTotal
+                estimatedTotal,
+                null
         );
     }
 
@@ -1388,7 +1389,7 @@ public class PumpSessionService {
         deviceFacade.updateManualWateringState(session.getDeviceKey(), state, now);
     }
 
-    private int currentActiveDurationS(PumpWateringSessionEntity session, LocalDateTime now) {
+    int currentActiveDurationS(PumpWateringSessionEntity session, LocalDateTime now) {
         if (!PumpSessionData.PHASE_RUNNING.equals(session.getPhase()) || session.getActiveDeviceKey() == null) {
             return session.getActiveDurationS();
         }

@@ -6,6 +6,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import ru.growerhub.backend.automation.AutomationFacade;
+import ru.growerhub.backend.pump.contract.WateringExchange;
 import ru.growerhub.backend.automation.contract.FarmExecutionData.*;
 import ru.growerhub.backend.common.contract.AuthenticatedUser;
 
@@ -70,7 +71,13 @@ public class FarmExecutionController {
     public ResponseEntity<Pairing> pair(@PathVariable int farm, @AuthenticationPrincipal AuthenticatedUser user) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(automation.pairFarmNode(farm,user));
     }
-    @PostMapping(value="/api/farm-node/{farm}/report", params={"!home-login","!observations","!zigbee-catalog","!device-commands","!device-result","!handoff"})
+    @PostMapping(value="/api/farm-node/{farm}/report",params="watering")
+    public ResponseEntity<WateringExchange.Page> watering(@PathVariable int farm,@RequestHeader("X-Farm-Link") String link,
+            @RequestBody WateringExchange.Page page) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(automation.exchangeWateringHistory(farm,link,page));
+    }
+
+    @PostMapping(value="/api/farm-node/{farm}/report", params={"!home-login","!observations","!zigbee-catalog","!device-commands","!device-result","!handoff","!watering"})
     public Receipt report(@PathVariable int farm, @RequestHeader(value="X-Farm-Link",required=false) String link, @RequestBody Report report) {
         return automation.receiveFarmReport(farm,link,report);
     }

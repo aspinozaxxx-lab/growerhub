@@ -75,6 +75,7 @@ import ru.growerhub.backend.plant.contract.AdminPlantInfo;
 import ru.growerhub.backend.plant.contract.PlantInfo;
 import ru.growerhub.backend.pump.PumpFacade;
 import ru.growerhub.backend.pump.contract.PumpSessionData;
+import ru.growerhub.backend.pump.contract.WateringExchange;
 import ru.growerhub.backend.pump.contract.PumpStartResult;
 import ru.growerhub.backend.pump.contract.PumpView;
 import ru.growerhub.backend.zigbee.contract.ZigbeeWateringData;
@@ -555,6 +556,33 @@ public class AutomationFacade {
         zigbeeFacade.importFarmDevices(owner, c.id(), page.devices(), LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC));
         if (page.last()) target.inventoryHash = page.inventory().hash();
         return true;
+    }
+
+    public WateringExchange.Page localWateringHistory(FarmExecutionData.NodeWork node,WateringExchange.Page previous) {
+        var f=execution.settingsLocal(node.farmId(),node.generation());
+        var scope=execution.wateringScope(f,node.revision());
+        List<Long> accepted=previous!=null && f.generation.equals(previous.generation()) &&
+                f.revision==previous.revision() && f.standbyEpoch==previous.epoch() ? previous.accepted() : List.of();
+        return pumpFacade.wateringPage(scope,f.revision,f.standbyEpoch,true,accepted);
+    }
+
+    public WateringExchange.Page exchangeWateringHistory(int id,String link,WateringExchange.Page page) {
+        var f=execution.settingsCloud(id,link,page.generation());
+        var scope=execution.wateringScope(f,page.revision());
+        if (f.standbyEpoch!=page.epoch()) throw new DomainException("conflict","Поколение исполнителя изменилось");
+        var accepted=pumpFacade.receiveWateringPage(scope,page);
+        var reply=pumpFacade.wateringPage(scope,f.revision,f.standbyEpoch,false,accepted);
+        execution.rememberWatering(f,page);
+        return reply;
+    }
+
+    public WateringExchange.Page receiveWateringHistory(FarmExecutionData.NodeWork node,WateringExchange.Page reply) {
+        var f=execution.settingsLocal(node.farmId(),node.generation());
+        var scope=execution.wateringScope(f,node.revision());
+        if (f.revision!=reply.revision() || f.standbyEpoch!=reply.epoch())
+            throw new DomainException("conflict","Поколение исполнителя изменилось");
+        var accepted=pumpFacade.receiveWateringPage(scope,reply);
+        return new WateringExchange.Page(f.generation,f.revision,f.standbyEpoch,List.of(),List.of(),accepted);
     }
 
     public FarmExecutionData.Observations localFarmReadings(FarmExecutionData.NodeWork node) {
@@ -2400,8 +2428,8 @@ public class AutomationFacade {
             int limit,
             Long beforeId
     ) {
-        requireBox(boxId);
-        return pumpFacade.boxStatistics(boxId, range, limit, beforeId);
+        var box=requireBox(boxId);
+        return pumpFacade.boxStatistics(boxId, range, limit, beforeId).withRemote(execution.liveWatering(box));
     }
 
     @Transactional(readOnly = true)
@@ -2412,14 +2440,14 @@ public class AutomationFacade {
             Long beforeId,
             AuthenticatedUser user
     ) {
-        requireOwnedGreenhouse(user, boxId);
+        var box=requireOwnedGreenhouse(user, boxId);
         return pumpFacade.boxStatistics(
                 boxId,
                 range,
                 limit,
                 beforeId,
                 userFacade.getTimezone(user.id())
-        );
+        ).withRemote(execution.liveWatering(box));
     }
 
     public AutomationData.Overview replaceRoomScenarios(

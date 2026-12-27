@@ -15,6 +15,7 @@ import org.springframework.stereotype.Component;
 import ru.growerhub.backend.automation.AutomationFacade;
 import ru.growerhub.backend.automation.contract.FarmExecutionData.*;
 import ru.growerhub.backend.device.DeviceFacade;
+import ru.growerhub.backend.pump.contract.WateringExchange;
 import ru.growerhub.backend.mqtt.MqttPublisher;
 
 @Component
@@ -30,6 +31,7 @@ public class LocalFarmWorker {
     private final URI gateway;
     private final String homeOrigin;
     private final Duration timeout;
+    private final Map<Integer,WateringExchange.Page> wateringReceipts=new java.util.concurrent.ConcurrentHashMap<>();
 
     public LocalFarmWorker(AutomationFacade farms,DeviceFacade devices,ObjectProvider<MqttPublisher> mqtt,ObjectMapper json,Clock clock,
             @Value("${server.publicBaseUrl}") String homeOrigin, @Value("${deployment.local.gateway}") URI gateway,@Value("${deployment.local.exchange-timeout}") Duration timeout) {
@@ -148,6 +150,19 @@ public class LocalFarmWorker {
             }
         } catch (java.io.IOException | RuntimeException ex) {
             log.debug("Obmen ruchnymi komandami otlozhen farm={} reason={}",node.farmId(),ex.getClass().getSimpleName());
+        }
+        // Fakt poliva otdelen ot prava upravleniya i ot otpravki pokazanii.
+        try {
+            var history=farms.localWateringHistory(node,wateringReceipts.get(node.farmId()));
+            var reply=post(node,"report?watering",history,WateringExchange.Page.class,1048576);
+            var ack=farms.receiveWateringHistory(node,reply);
+            if (ack.accepted().isEmpty()) wateringReceipts.remove(node.farmId());
+            else wateringReceipts.put(node.farmId(),ack);
+        } catch (ExchangeFailure e) {
+            if (e.linkRevoked) throw e;
+            log.debug("Obmen istoriej poliva otlozhen farm={} status={}",node.farmId(),e.status);
+        } catch (java.io.IOException | RuntimeException e) {
+            log.debug("Obmen istoriej poliva otlozhen farm={} reason={}",node.farmId(),e.getClass().getSimpleName());
         }
         syncSettings(node,extendedSettings);
     }

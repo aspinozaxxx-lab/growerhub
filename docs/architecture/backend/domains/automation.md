@@ -8,6 +8,8 @@
 
 ## Публичный Facade
 
+- `localWateringHistory`, `exchangeWateringHistory`, `receiveWateringHistory` — сверка истории исполнителей своей фермы по ADR-014.
+
 `AutomationFacade`
 
 - `getFarmsOverview(AuthenticatedUser user)`

@@ -62,7 +62,12 @@ public class FarmConfigurationTopology {
             this.farmId=farmId; this.owner=owner;
             var overview=automation.getObject().getFarmsOverview(owner);
             var f=overview.farms().stream().filter(x->x.id()==farmId).findFirst().orElseThrow(FarmConfigurationTopology::invalid);
-            for (var b:boxes.findAllByRoom_IdOrderByNameAscIdAsc(farmId)) zones.put(b.getId(),b.getFarmLinkId().toString());
+            for (var b:boxes.findAllByRoom_IdOrderByNameAscIdAsc(farmId)) {
+                // SQL peredachi upravleniya dolzhen videt tot zhe klyuch, chto i obmen nastroek.
+                var key=b.getFarmLinkId();
+                b.setFarmLinkId(key);
+                zones.put(b.getId(),key.toString());
+            }
             for (var d:overview.resourceCatalog().nativeDevices()) {
                 for (var s:d.sensors()) {
                     String k=d.deviceId()+"/"+s.type()+"/"+s.channel();

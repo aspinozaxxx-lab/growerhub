@@ -451,6 +451,12 @@ public class PlantFacade {
     public record FarmPlant(java.util.UUID key,String name,LocalDateTime plantedAt,String type,String strain,String stage) {}
 
     @Transactional(readOnly = true)
+    public java.util.Map<Integer,java.util.UUID> farmPlantKeys(int owner) {
+        return plantRepository.findAllByUserId(owner).stream()
+                .collect(java.util.stream.Collectors.toMap(PlantEntity::getId, PlantEntity::getFarmLinkId));
+    }
+
+    @Transactional(readOnly = true)
     public FarmPlant farmPlant(Integer id,AuthenticatedUser owner) {
         var p=requireUserPlant(id,owner);
         return new FarmPlant(p.getFarmLinkId(),p.getName(),p.getPlantedAt(),p.getPlantType(),p.getStrain(),p.getGrowthStage());

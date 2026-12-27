@@ -6,6 +6,8 @@
 
 ## Публичный Facade
 
+- `farmWateringCoordinator` — проверка владельца, зарегистрированного маршрута и устройства при обмене историей полива.
+
 `ZigbeeFacade`
 
 - `getOverview()`

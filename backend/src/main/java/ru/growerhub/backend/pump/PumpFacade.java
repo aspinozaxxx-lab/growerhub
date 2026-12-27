@@ -17,6 +17,8 @@ import ru.growerhub.backend.pump.engine.PumpBindingService;
 import ru.growerhub.backend.pump.engine.PumpQueryService;
 import ru.growerhub.backend.pump.engine.PumpService;
 import ru.growerhub.backend.pump.engine.PumpStateHistoryService;
+import ru.growerhub.backend.pump.engine.WateringHistoryService;
+import ru.growerhub.backend.pump.contract.WateringExchange;
 import ru.growerhub.backend.pump.engine.PumpSessionService;
 import ru.growerhub.backend.pump.engine.PumpWateringService;
 import ru.growerhub.backend.pump.contract.PumpView;
@@ -31,6 +33,7 @@ public class PumpFacade {
     private final PumpService pumpService;
     private final PumpStateHistoryService stateHistoryService;
     private final PumpSessionService sessionService;
+    private final WateringHistoryService history;
     private final ru.growerhub.backend.pump.engine.WaterMeterStatisticsService meterStatistics;
 
     public PumpFacade(
@@ -40,6 +43,7 @@ public class PumpFacade {
             PumpService pumpService,
             PumpStateHistoryService stateHistoryService,
             PumpSessionService sessionService,
+            WateringHistoryService history,
             ru.growerhub.backend.pump.engine.WaterMeterStatisticsService meterStatistics
     ) {
         this.bindingService = bindingService;
@@ -48,7 +52,19 @@ public class PumpFacade {
         this.pumpService = pumpService;
         this.stateHistoryService = stateHistoryService;
         this.sessionService = sessionService;
+        this.history = history;
         this.meterStatistics = meterStatistics;
+    }
+
+    @Transactional
+    public WateringExchange.Page wateringPage(WateringExchange.Scope scope, long revision, long epoch,
+                                             boolean home, List<Long> accepted) {
+        return history.outgoing(scope,revision,epoch,home,accepted);
+    }
+
+    @Transactional
+    public List<Long> receiveWateringPage(WateringExchange.Scope scope, WateringExchange.Page page) {
+        return history.receive(scope,page);
     }
 
     @Transactional(readOnly = true)

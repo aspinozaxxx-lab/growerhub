@@ -252,7 +252,13 @@ public final class PumpSessionData {
             @JsonProperty("next_before_id") Long nextBeforeId,
             @JsonProperty("active_session") View activeSession,
             @JsonProperty("measured_volume_l") Double measuredVolumeL,
-            @JsonProperty("estimated_volume_l") Double estimatedVolumeL
+            @JsonProperty("estimated_volume_l") Double estimatedVolumeL,
+            @JsonProperty("remote_watering") WateringExchange.Live remoteWatering
     ) {
+        public BoxStatistics withRemote(WateringExchange.Live live) {
+            if (live==null || activeSession!=null) return this;
+            return new BoxStatistics(boxId,range,from,to,sessionCount,activeDurationS,knownVolumeL,partialVolume,
+                    modeCounts,reasonCounts,sessions,nextBeforeId,activeSession,measuredVolumeL,estimatedVolumeL,live);
+        }
     }
 }

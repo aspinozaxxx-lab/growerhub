@@ -56,6 +56,19 @@ describe('BoxWateringStatsPanel', () => {
     }));
   });
 
+  it('obnovlyaet pustoi zhurnal i pokazyvaet domashnij poliv bez vtorogo upravleniya', async () => {
+    vi.useFakeTimers();
+    fetchStatistics.mockResolvedValueOnce({ sessions: [], session_count: 0 })
+      .mockResolvedValueOnce({ sessions: [], remote_watering: { phase: 'running', seconds: 60 } });
+    await act(async () => { render(<BoxWateringStatsPanel target={{ boxId: 2 }} onClose={vi.fn()} />); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    expect(screen.getByText('Поливом управляет домашний сервер')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Остановить' })).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(screen.queryByText('Поливом управляет домашний сервер')).toBeNull();
+    expect(screen.getByText('7 мин')).toBeInTheDocument();
+  });
+
   it('preduprezhdaet ob ostanovke vseh boksov i ostanavlivaet aktivnyj nasos', async () => {
     fetchStatistics.mockResolvedValue({
       session_count: 0,

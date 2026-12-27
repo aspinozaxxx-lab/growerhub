@@ -1465,6 +1465,14 @@ public class ZigbeeFacade {
     }
 
     @Transactional(readOnly = true)
+    public Integer farmWateringCoordinator(int owner, String route, String ieee) {
+        var c = coordinatorRepository.findByBaseTopicAndArchivedAtIsNull(route).orElse(null);
+        if (c == null || !c.getUserId().equals(owner) || c.isPushok() || c.isSimulated()) return null;
+        var d = deviceRepository.findByCoordinatorIdAndIeeeAddress(c.getId(), ieee).orElse(null);
+        return d == null || d.isCoordinator() ? null : c.getId();
+    }
+
+    @Transactional(readOnly = true)
     public Map<UUID,String> farmCoordinatorRoutes(Integer owner, Set<String> routes) {
         return coordinatorRepository.findAllByUserIdAndArchivedAtIsNullOrderByCreatedAtAsc(owner).stream()
                 .filter(c -> !c.isPushok() && !c.isSimulated() && routes.contains(c.getBaseTopic()))

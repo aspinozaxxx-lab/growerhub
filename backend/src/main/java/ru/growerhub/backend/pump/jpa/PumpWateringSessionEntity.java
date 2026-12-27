@@ -18,6 +18,11 @@ import java.time.LocalDateTime;
         }
 )
 public class PumpWateringSessionEntity {
+    @Column(name = "history_generation")
+    public java.util.UUID historyGeneration;
+    @Column(name = "history_attempt_at")
+    public LocalDateTime historyAttemptAt;
+
     @Column(name = "execution_key", length = 200, unique = true)
     private String executionKey;
     @Column(name="handover_pending_s")

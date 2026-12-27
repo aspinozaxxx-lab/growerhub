@@ -6,6 +6,8 @@
 
 ## Публичный Facade
 
+- `farmPlantKeys` — соответствие локальных номеров и общих ключей растений владельца для истории поливов.
+
 `PlantFacade`
 
 - `listPlants(AuthenticatedUser user)`

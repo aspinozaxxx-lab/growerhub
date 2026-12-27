@@ -13,6 +13,7 @@ import ru.growerhub.backend.automation.contract.FarmExecutionData.*;
 import ru.growerhub.backend.automation.jpa.*;
 import ru.growerhub.backend.common.config.LocalFarmSettings;
 import ru.growerhub.backend.common.contract.*;
+import ru.growerhub.backend.pump.contract.WateringExchange;
 
 @Service
 public class FarmExecutionService {
@@ -33,6 +34,41 @@ public class FarmExecutionService {
     }
     @org.springframework.beans.factory.annotation.Value("${deployment.local.standby-lease}")
     private java.time.Duration standbyLease;
+    @org.springframework.beans.factory.annotation.Value("${deployment.local.exchange-period}")
+    private java.time.Duration exchangePeriod;
+    private record LiveReport(UUID generation,long revision,long epoch,Instant until,List<WateringExchange.Live> entries) {}
+    private final Map<Integer,LiveReport> liveWatering=new java.util.concurrent.ConcurrentHashMap<>();
+
+    public WateringExchange.Scope wateringScope(FarmExecutionEntity f,long revision) {
+        if (f.revision!=revision || leased(f) || f.handoffId!=null ||
+                f.standbyPhase!=null && !"local".equals(f.standbyPhase))
+            throw conflict("Исполнитель фермы изменился");
+        var zoneKeys=new HashMap<Integer,UUID>();
+        for (var b:boxes.findAllByRoom_IdOrderByNameAscIdAsc(f.farmId)) zoneKeys.put(b.getId(),b.getFarmLinkId());
+        return new WateringExchange.Scope(f.farmId,rooms.findById(f.farmId).orElseThrow().getUserId(),
+                f.generation,registeredRoutes(f.farmId),zoneKeys);
+    }
+
+    public void rememberWatering(FarmExecutionEntity f, WateringExchange.Page page) {
+        if (page.live().isEmpty()) liveWatering.remove(f.farmId);
+        else liveWatering.put(f.farmId,new LiveReport(f.generation,f.revision,f.standbyEpoch,
+                clock.instant().plus(exchangePeriod.multipliedBy(2)),List.copyOf(page.live())));
+    }
+
+    public WateringExchange.Live liveWatering(AutomationBoxEntity box) {
+        if (box.getRoomId()==null || local.enabled()) return null;
+        var report=liveWatering.get(box.getRoomId());
+        if (report==null) return null;
+        var f=farms.findById(box.getRoomId()).orElse(null);
+        if (f==null || !clock.instant().isBefore(report.until()) || !report.generation().equals(f.generation)
+                || report.revision()!=f.revision || report.epoch()!=f.standbyEpoch || !"local".equals(f.authority)
+                || !"reliability".equals(f.mode) || f.handoffId!=null
+                || f.standbyPhase!=null && !"local".equals(f.standbyPhase)) {
+            liveWatering.remove(box.getRoomId(),report);
+            return null;
+        }
+        return report.entries().stream().filter(e->box.getFarmLinkId().equals(e.zone())).findFirst().orElse(null);
+    }
     public void localHeartbeat() {
         if (local.enabled() && !local.observeOnly() && !paused()) farms.heartbeat(clock.instant());
     }

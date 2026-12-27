@@ -8,6 +8,8 @@
 
 `PumpFacade`
 
+- `wateringPage`, `receiveWateringPage` — порции истории своей фермы и подтверждения по ADR-014.
+
 - `updateBindings(Integer pumpId, List<PumpBindingItem> items, AuthenticatedUser user)`
 - `start(Integer pumpId, PumpWateringRequest request, AuthenticatedUser user)`
 - `stop(Integer pumpId, AuthenticatedUser user)`
@@ -42,6 +44,8 @@
 - `compactHistoryDay(LocalDateTime fromTs, LocalDateTime toTs)`
 
 ## Публичные контракты
+
+- `WateringExchange` — привязки, завершённые поливы со снимками и состояние для показа.
 
 - `PumpSessionData`
 - `WaterMeterStatistics`

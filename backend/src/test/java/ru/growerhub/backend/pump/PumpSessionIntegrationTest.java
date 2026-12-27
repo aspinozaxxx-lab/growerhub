@@ -37,6 +37,7 @@ import ru.growerhub.backend.plant.jpa.PlantRepository;
 import ru.growerhub.backend.pump.contract.PumpAck;
 import ru.growerhub.backend.pump.contract.PumpCommandGateway;
 import ru.growerhub.backend.pump.contract.PumpSessionData;
+import ru.growerhub.backend.pump.contract.WateringExchange.*;
 import ru.growerhub.backend.pump.engine.PumpService;
 import ru.growerhub.backend.pump.jpa.PumpEntity;
 import ru.growerhub.backend.pump.jpa.PumpRepository;
@@ -93,6 +94,108 @@ class PumpSessionIntegrationTest extends IntegrationTestBase {
         reset(commandGateway);
         when(commandGateway.getAck(any())).thenReturn(null);
         clearDatabase();
+    }
+
+    @Test
+    void historyRestoresTransferredBoxAndPlantWithoutOperatingPumpOrDuplicatingTheJournal() {
+        var f=fixture("history",true);
+        var scope=historyScope(f);
+        var cycle=cycle(f,scope);
+        var message=new Page(scope.generation(),3,1,List.of(cycle),List.of(),List.of());
+        assertEquals(List.of(75L),pumpFacade.receiveWateringPage(scope,message));
+        long id=jdbcTemplate.queryForObject("select id from pump_watering_sessions",Long.class);
+        assertEquals("watering:701:schedule:2026-10-12:16:00",
+                jdbcTemplate.queryForObject("select execution_key from pump_watering_sessions",String.class));
+        jdbcTemplate.update("delete from plant_journal_watering_details");
+        jdbcTemplate.update("delete from plant_journal_entries");
+        jdbcTemplate.update("delete from pump_watering_session_plants");
+        jdbcTemplate.update("delete from pump_watering_session_boxes");
+        jdbcTemplate.update("update pump_watering_sessions set journal_eligible=false, completion_reason='executor_transfer',history_generation=null");
+        assertEquals(0,pumpFacade.boxStatistics(BOX_ID,"month",20,null).sessionCount());
+        assertEquals(List.of(75L),pumpFacade.receiveWateringPage(scope,message));
+        assertEquals(List.of(75L),pumpFacade.receiveWateringPage(scope,message));
+        var result=pumpFacade.boxStatistics(BOX_ID,"month",20,null);
+        assertEquals(1,result.sessionCount());
+        assertEquals(60,result.activeDurationS());
+        assertEquals(0.1,result.knownVolumeL(),0.0001);
+        assertEquals(id,result.sessions().getFirst().id());
+        assertEquals("duration",result.sessions().getFirst().completionReason());
+        assertEquals(f.plant().getId(),result.sessions().getFirst().boxes().getFirst().plants().getFirst().plantId());
+        assertNull(result.activeSession());
+        assertEquals(1,wateringDetailsRepository.count());
+        assertEquals(0,metricRepository.count());
+        assertTrue(pumpFacade.wateringPage(scope,3,1,true,List.of()).cycles().isEmpty());
+        var next=historyScope(f);
+        var page=pumpFacade.wateringPage(next,3,1,true,List.of());
+        assertEquals(1,page.cycles().size());
+        assertEquals(id,page.cycles().getFirst().id());
+        assertEquals(page,pumpFacade.wateringPage(next,3,1,true,List.of()));
+        pumpFacade.receiveWateringPage(next,new Page(next.generation(),3,1,List.of(),List.of(),List.of(id)));
+        assertTrue(pumpFacade.wateringPage(next,3,1,true,List.of()).cycles().isEmpty());
+        org.mockito.Mockito.verifyNoInteractions(commandGateway);
+    }
+
+    @Test
+    void legacyPumpHistoryWithoutExecutorKeyIsMatchedAndMissingDiaryIsRebuiltOnlyOnce() {
+        var f=fixture("legacy",true);
+        var scope=historyScope(f);
+        var page=new Page(scope.generation(),3,1,List.of(cycle(f,scope)),List.of(),List.of());
+        pumpFacade.receiveWateringPage(scope,page);
+        jdbcTemplate.update("update pump_watering_sessions set user_id=null, executor_key=null, history_generation=null");
+        long id=jdbcTemplate.queryForObject("select id from pump_watering_sessions",Long.class);
+        jdbcTemplate.update("delete from plant_journal_watering_details");
+        jdbcTemplate.update("delete from plant_journal_entries");
+        assertEquals(1,pumpFacade.wateringPage(scope,3,1,false,List.of()).cycles().size());
+        var ack=new Page(scope.generation(),3,1,List.of(),List.of(),List.of(id));
+        pumpFacade.receiveWateringPage(scope,ack);
+        assertEquals(1,wateringDetailsRepository.count());
+        assertEquals(List.of(75L),pumpFacade.receiveWateringPage(scope,page));
+        assertEquals(1,wateringDetailsRepository.count());
+        assertEquals(1,pumpFacade.boxStatistics(BOX_ID,"month",20,null).sessionCount());
+        assertTrue(pumpFacade.wateringPage(scope,3,1,false,List.of()).cycles().isEmpty());
+        jdbcTemplate.update("update pump_watering_session_plants set owner_id=null");
+        assertTrue(pumpFacade.wateringPage(historyScope(f),3,1,false,List.of()).cycles().isEmpty());
+        org.mockito.Mockito.verifyNoInteractions(commandGateway);
+    }
+
+    @Test
+    void historyRejectsOtherOwnerGenerationRouteAndUnknownZoneAndNeverClosesRunningSession() {
+        var f=fixture("route",true);
+        var scope=historyScope(f);
+        var cycle=cycle(f,scope);
+        var page=new Page(scope.generation(),1,1,List.of(cycle),List.of(),List.of());
+        var badRoute=new Scope(91,scope.ownerId(),scope.generation(),java.util.Set.of("gh/dev/not-owned"),scope.zones());
+        assertThrows(DomainException.class,()->pumpFacade.receiveWateringPage(badRoute,page));
+        assertThrows(DomainException.class,()->pumpFacade.receiveWateringPage(historyScope(f),page));
+        var badZone=new Scope(91,scope.ownerId(),scope.generation(),scope.routes(),java.util.Map.of());
+        assertTrue(pumpFacade.receiveWateringPage(badZone,page).isEmpty());
+        var other=fixture("other",true);
+        var badOwner=new Scope(91,other.user().id(),scope.generation(),scope.routes(),scope.zones());
+        assertTrue(pumpFacade.receiveWateringPage(badOwner,page).isEmpty());
+        assertEquals(0,jdbcTemplate.queryForObject("select count(*) from pump_watering_sessions",Integer.class));
+        var active=start(f,PumpSessionData.MODE_TIMED,120,null,false,null,null,60,List.of());
+        var report=pumpFacade.wateringPage(scope,1,1,true,List.of());
+        assertTrue(report.cycles().isEmpty());
+        assertEquals(1,report.live().size());
+        assertTrue(pumpFacade.wateringPage(scope,1,1,false,List.of()).live().isEmpty());
+        jdbcTemplate.update("update pump_watering_sessions set started_at=? where id=?",cycle.start(),active.id());
+        assertTrue(pumpFacade.receiveWateringPage(scope,page).isEmpty());
+        assertEquals(1,jdbcTemplate.queryForObject("select count(*) from pump_watering_sessions where active_device_key is not null",Integer.class));
+        assertEquals(0,wateringDetailsRepository.count());
+    }
+
+    private Scope historyScope(Fixture f) {
+        return new Scope(91,f.user().id(),java.util.UUID.randomUUID(),java.util.Set.of("gh/dev/"+f.device().getDeviceId()),
+                java.util.Map.of(BOX_ID,java.util.UUID.randomUUID()));
+    }
+
+    private Cycle cycle(Fixture f,Scope scope) {
+        var key=plantRepository.findById(f.plant().getId()).orElseThrow().getFarmLinkId();
+        var zone=scope.zones().get(BOX_ID);
+        var end=LocalDateTime.now(ZoneOffset.UTC).withNano(0);
+        return new Cycle(75L,"gh/dev/"+f.device().getDeviceId(),0,null,null,"pump","automation","timed","completed",
+                "duration",60,60,null,false,null,null,end.minusMinutes(1),end,null,null,null,null,true,
+                "watering:"+zone+":schedule:2026-10-12:16:00",List.of(new Zone(zone,"Box","Farm",List.of(new Plant(key,"Plant",6000,60,0.1)))));
     }
 
     @Test

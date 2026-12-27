@@ -10,6 +10,25 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface PumpWateringSessionRepository extends JpaRepository<PumpWateringSessionEntity, Long> {
+    @Query("""
+            select s from PumpWateringSessionEntity s
+            where (s.userId = :owner or (s.userId is null and s.executorKey is null and s.pumpId is not null
+              and exists (select p.id from PumpWateringSessionPlantEntity p where p.session = s and p.ownerId = :owner)))
+              and s.finishedAt is not null and s.activeDeviceKey is null
+              and (s.historyGeneration is null or s.historyGeneration <> :generation)
+              and exists (select b.id from PumpWateringSessionBoxEntity b where b.session = s and b.roomId = :farm)
+              and not exists (select b.id from PumpWateringSessionBoxEntity b where b.session = s and (b.roomId is null or b.roomId <> :farm))
+            order by s.historyAttemptAt asc nulls first, s.id desc
+            """)
+    List<PumpWateringSessionEntity> pendingHistory(@Param("owner") int owner, @Param("farm") int farm,
+            @Param("generation") java.util.UUID generation, Pageable page);
+
+    Optional<PumpWateringSessionEntity> findFirstByUserIdAndExecutorKeyAndStartedAtOrderById(
+            Integer userId, String executorKey, java.time.LocalDateTime startedAt);
+
+    Optional<PumpWateringSessionEntity> findFirstByPumpIdAndStartedAtOrderById(
+            Integer pumpId, java.time.LocalDateTime startedAt);
+
     Optional<PumpWateringSessionEntity> findFirstByPumpIdAndActiveDeviceKeyIsNotNullOrderByIdDesc(Integer pumpId);
 
     List<PumpWateringSessionEntity> findAllByDeviceId(Integer deviceId);

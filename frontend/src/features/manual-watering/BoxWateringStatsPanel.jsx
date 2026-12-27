@@ -62,9 +62,11 @@ function BoxWateringStatsPanel({ target, onClose }) {
   const requestVersionRef = useRef(0);
   const hasLoadedMoreRef = useRef(false);
   const nextBeforeIdRef = useRef(null);
+  const refreshingRef = useRef(false);
 
   const loadStatistics = useCallback(async ({ append = false, silent = false } = {}) => {
-    if (!target?.boxId) return;
+    if (!target?.boxId || (silent && refreshingRef.current)) return;
+    if (silent) refreshingRef.current = true;
     const requestVersion = requestVersionRef.current;
     if (!silent) {
       if (append) setIsLoadingMore(true);
@@ -77,11 +79,12 @@ function BoxWateringStatsPanel({ target, onClose }) {
         beforeId: append ? nextBeforeIdRef.current : null,
       });
       if (requestVersion !== requestVersionRef.current) return;
+      const keepPages = hasLoadedMoreRef.current;
       setStatistics((previous) => ({
         ...(data || {}),
         sessions: append
           ? mergeSessionsById(previous?.sessions, data?.sessions)
-          : silent
+          : silent && keepPages && previous?.from === data?.from
             ? mergeSessionsById(data?.sessions, previous?.sessions)
             : listOrEmpty(data?.sessions),
       }));
@@ -99,6 +102,7 @@ function BoxWateringStatsPanel({ target, onClose }) {
       if (isSessionExpiredError(err)) return;
       setError(err?.message || translateApp("Не удалось загрузить статистику полива"));
     } finally {
+      if (silent) refreshingRef.current = false;
       if (requestVersion === requestVersionRef.current && !silent) {
         setIsLoading(false);
         setIsLoadingMore(false);
@@ -107,17 +111,22 @@ function BoxWateringStatsPanel({ target, onClose }) {
   }, [range, target?.boxId]);
 
   useEffect(() => {
+    hasLoadedMoreRef.current = false;
+    nextBeforeIdRef.current = null;
+    setNextBeforeId(null);
+    setStatistics(null);
     if (target?.boxId) loadStatistics();
+    return () => { requestVersionRef.current += 1; };
   }, [range, target?.boxId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const hasActiveSession = Boolean(statistics?.active_session);
+  const hasActiveSession = Boolean(statistics?.active_session || statistics?.remote_watering);
 
   useEffect(() => {
-    if (!target?.boxId || !hasActiveSession) return undefined;
+    if (!target?.boxId || isLoading || isLoadingMore) return undefined;
     const poll = () => {
       if (document.visibilityState === 'visible') loadStatistics({ silent: true });
     };
-    const intervalId = window.setInterval(poll, 3000);
+    const intervalId = window.setInterval(poll, hasActiveSession ? 3000 : 10000);
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') poll();
     };
@@ -129,7 +138,7 @@ function BoxWateringStatsPanel({ target, onClose }) {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('focus', handleFocus);
     };
-  }, [hasActiveSession, loadStatistics, target?.boxId]);
+  }, [hasActiveSession, isLoading, isLoadingMore, loadStatistics, target?.boxId]);
 
   const handleStop = async () => {
     const session = statistics?.active_session;
@@ -156,6 +165,7 @@ function BoxWateringStatsPanel({ target, onClose }) {
   const reasonCounts = countEntries(statistics?.reason_counts);
   const sessions = listOrEmpty(statistics?.sessions);
   const activeSession = statistics?.active_session;
+  const remoteWatering = statistics?.remote_watering;
 
   return (
     <SidePanel
@@ -198,6 +208,15 @@ function BoxWateringStatsPanel({ target, onClose }) {
 
       {statistics ? (
         <div className="box-watering-stats">
+          {!activeSession && remoteWatering ? (
+            <section className="box-watering-stats__active" role="status">
+              <Droplets size={22} aria-hidden="true" />
+              <div>
+                <strong>{phaseLabel(remoteWatering.phase)} · {formatDurationSeconds(remoteWatering.seconds)}</strong>
+                <span>{translateApp("Поливом управляет домашний сервер")}</span>
+              </div>
+            </section>
+          ) : null}
           {activeSession ? (
             <section className="box-watering-stats__active">
               <Droplets size={22} aria-hidden="true" />
