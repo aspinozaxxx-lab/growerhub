@@ -100,6 +100,22 @@ describe('AppAutomations', () => {
     expect(ruleRequest.mock.calls.some(([path]) => path?.includes('/enabled'))).toBe(false);
   });
 
+  it('refreshes recent runs when returning to the tab without issuing a command', async () => {
+    fetchFarmsOverview.mockImplementation(async () => multiOverview());
+    personalRules = [personalRule('watering-3', 'Полив через день', 'BOX', 3)];
+    render(<MemoryRouter initialEntries={['/app/automations/?rule=watering-3']}><AppAutomations /></MemoryRouter>);
+    await screen.findByText('Запусков пока нет');
+    ruleRequest.mockImplementation(async (path = '') => {
+      if (!path) return personalRules.map(rule => ({ ...rule }));
+      if (path.endsWith('/history')) return [{ id: 'later', startedAt: '2026-12-27T09:00', reason: 'Полив завершён' }];
+      return [];
+    });
+    fireEvent(document, new Event('visibilitychange'));
+    await screen.findByText(/Полив завершён/);
+    expect(ruleRequest.mock.calls.filter(([path]) => path?.startsWith('/preview'))).toHaveLength(1);
+    expect(ruleRequest.mock.calls.some(([path]) => path?.includes('/enabled'))).toBe(false);
+  });
+
   it('opens an owned rule link in its greenhouse without enabling anything', async () => {
     fetchFarmsOverview.mockResolvedValue(multiOverview());
     personalRules = [personalRule('watering-3', 'Полив через день', 'BOX', 3)];

@@ -38,6 +38,11 @@ public class JournalService {
             Double ph,
             String fertilizersPerLiter
     ) {
+        createWateringEntries(targets,userId,eventAt,ph,fertilizersPerLiter,null);
+    }
+
+    public void createWateringEntries(List<WateringTarget> targets, Integer userId, LocalDateTime eventAt, Double ph,
+            String fertilizersPerLiter, java.util.UUID generation) {
         if (targets == null || targets.isEmpty()) {
             return;
         }
@@ -58,6 +63,7 @@ public class JournalService {
             details.setPh(ph);
             details.setFertilizersPerLiter(fertilizersPerLiter);
             details.setPlantId(target.plantId());
+            details.historyGeneration=generation;
             entry.setWateringDetails(details);
             entryRepository.save(entry);
         }

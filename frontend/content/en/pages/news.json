@@ -12,6 +12,7 @@
     "article_update": "Guide update"
   },
   "entries": [
+    {"id":"home-scenario-activity","published_at":"2026-12-27","kind":"fix","text":"The website now shows current automation status and recent rule runs from your home server. Direct pump runs appear in the linked plant’s journal separately from greenhouse watering sessions. Update your home app to enable the sync."},
     {"id":"home-watering-statistics","published_at":"2026-12-27","kind":"fix","text":"Fixed empty watering history on the website for farms with a home server. After you update the home app, watering sessions appear under the correct greenhouse and missing records sync automatically. The history panel refreshes while open."},
     {"id":"grovika-wifi-name","published_at":"2026-12-24","kind":"fix","text":"Grovika now shows which Wi-Fi network it is connected to. The saved network list shows names only. Over-the-air updates keep saved networks and passwords on the device."},
     {"id":"grovika-pump-cutoff","published_at":"2026-12-23","kind":"fix","text":"With the new firmware, Grovika can reconnect to the server during watering. A separate timer cuts the pump control signal if the program stalls. We also fixed a crash when reading temperature and humidity. Before updating, save your network in Grovika’s Wi-Fi settings."},

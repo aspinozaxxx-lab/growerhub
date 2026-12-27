@@ -24,6 +24,8 @@ import org.hibernate.annotations.OnDeleteAction;
     }
 )
 public class PlantJournalWateringDetailsEntity {
+    @Column(name = "history_generation")
+    public java.util.UUID historyGeneration;
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

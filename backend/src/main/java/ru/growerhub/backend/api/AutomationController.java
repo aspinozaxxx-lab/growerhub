@@ -27,7 +27,7 @@ public class AutomationController {
 
     @GetMapping("/farms")
     public AutomationData.FarmsOverview farmsOverview(@AuthenticationPrincipal AuthenticatedUser user) {
-        return automationFacade.getFarmsOverview(user);
+        return automationFacade.displayedFarms(user);
     }
 
     @PutMapping("/scenarios/enabled")

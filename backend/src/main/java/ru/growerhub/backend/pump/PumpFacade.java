@@ -58,12 +58,12 @@ public class PumpFacade {
 
     @Transactional
     public WateringExchange.Page wateringPage(WateringExchange.Scope scope, long revision, long epoch,
-                                             boolean home, List<Long> accepted) {
+                                             boolean home, WateringExchange.Receipt accepted) {
         return history.outgoing(scope,revision,epoch,home,accepted);
     }
 
     @Transactional
-    public List<Long> receiveWateringPage(WateringExchange.Scope scope, WateringExchange.Page page) {
+    public WateringExchange.Receipt receiveWateringPage(WateringExchange.Scope scope, WateringExchange.Page page) {
         return history.receive(scope,page);
     }
 

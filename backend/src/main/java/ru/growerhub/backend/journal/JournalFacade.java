@@ -282,6 +282,41 @@ public class JournalFacade {
         journalService.createWateringEntries(mapped, user.id(), eventAt, ph, fertilizersPerLiter);
     }
 
+    @Transactional(readOnly=true)
+    public List<DirectWatering> directWaterings(int owner,Set<Integer> plants,java.util.UUID generation,int limit) {
+        if (plants.isEmpty()) return List.of();
+        return wateringDetailsRepository.pendingDirect(owner,plants,generation,org.springframework.data.domain.PageRequest.of(0,limit))
+                .stream().map(d->new DirectWatering(d.getId(),d.getPlantId(),d.getJournalEntry().getEventAt(),
+                        d.getDurationS(),d.getWaterVolumeL(),d.getPh(),d.getFertilizersPerLiter())).toList();
+    }
+
+    public record DirectWatering(int id,int plant,LocalDateTime at,int seconds,Double volume,Double ph,String fertilizers) {}
+
+    @Transactional
+    public void receiveDirectWaterings(int owner,Set<Integer> plants,java.util.UUID generation,
+            List<DirectWatering> incoming,List<Integer> confirmed) {
+        if (plants.isEmpty()) return;
+        if (!confirmed.isEmpty()) for (var d:wateringDetailsRepository.findAllById(confirmed)) {
+            var j=d.getJournalEntry();
+            if (d.getPumpSessionId()==null && d.getMode()==null && "watering".equals(j.getType()) &&
+                    j.getUserId().equals(owner) && j.getPlantId().equals(d.getPlantId()) && plants.contains(d.getPlantId()))
+                d.historyGeneration=generation;
+        }
+        for (var row:incoming) {
+            if (!plants.contains(row.plant())) throw new DomainException("forbidden","Проверьте растение полива");
+            plantFacade.requireOwnedPlantInfo(row.plant(),new AuthenticatedUser(owner,"user"));
+            var existing=wateringDetailsRepository.findFirstByJournalEntry_UserIdAndPlantIdAndJournalEntry_EventAtAndPumpSessionIdIsNullAndModeIsNull(
+                    owner,row.plant(),row.at());
+            if (existing.isPresent()) {
+                existing.get().historyGeneration=generation;
+                continue;
+            }
+            journalService.createWateringEntries(List.of(new JournalService.WateringTarget(row.plant(),row.seconds(),row.volume())),
+                    owner,row.at(),row.ph(),row.fertilizers(),generation);
+            plantFacade.recordWateringEvent(row.plant(),row.volume(),row.at());
+        }
+    }
+
     @Transactional
     public void createSessionWateringEntries(
             List<SessionWateringTarget> targets,

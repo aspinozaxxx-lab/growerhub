@@ -77,7 +77,13 @@ public class FarmExecutionController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(automation.exchangeWateringHistory(farm,link,page));
     }
 
-    @PostMapping(value="/api/farm-node/{farm}/report", params={"!home-login","!observations","!zigbee-catalog","!device-commands","!device-result","!handoff","!watering"})
+    @PostMapping(value="/api/farm-node/{farm}/report",params="activity")
+    public ResponseEntity<ActivityReceipt> activity(@PathVariable int farm,@RequestHeader("X-Farm-Link") String link,
+            @RequestBody Activity report) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(automation.receiveFarmActivity(farm,link,report));
+    }
+
+    @PostMapping(value="/api/farm-node/{farm}/report", params={"!home-login","!observations","!zigbee-catalog","!device-commands","!device-result","!handoff","!watering","!activity"})
     public Receipt report(@PathVariable int farm, @RequestHeader(value="X-Farm-Link",required=false) String link, @RequestBody Report report) {
         return automation.receiveFarmReport(farm,link,report);
     }

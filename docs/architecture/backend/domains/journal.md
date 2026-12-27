@@ -8,6 +8,7 @@
 
 `JournalFacade`
 
+- `directWaterings`, `receiveDirectWaterings` — обмен фактами прямого включения насоса по ADR-014 только для своих привязанных растений, без текста и фото дневника.
 - `listEntries(Integer plantId, AuthenticatedUser user)`
 - `getLastWatering(Integer plantId, AuthenticatedUser user)`
 - `exportJournal(Integer plantId, String format, String language, AuthenticatedUser user)`

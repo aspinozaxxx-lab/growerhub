@@ -39,6 +39,12 @@ public final class FarmExecutionData {
     public record Recovery(UUID change,boolean oldExecutorDisconnected) {}
     public record SettingsExchange(UUID generation, ObjectNode base, ObjectNode current) {}
     public record SettingsReceipt(UUID generation, ObjectNode changes, ObjectNode baseline, ObjectNode conflicts) {}
+    public record ActivityPart(List<AutomationData.ScenarioState> states,List<AutomationData.ActionLog> actions,
+                               java.util.Map<Integer,String> roles) {}
+    public record RuleActivity(int revision, String reason, UUID tag, List<RuleData.Run> events) {}
+    public record Activity(UUID generation,long revision,long epoch,ActivityPart room,
+                           java.util.Map<UUID,ActivityPart> zones,java.util.Map<UUID,RuleActivity> rules) {}
+    public record ActivityReceipt(java.util.Map<UUID,UUID> tags) {}
     public record Observations(UUID generation, List<ru.growerhub.backend.common.contract.FarmReading> readings,
                                Long revision, List<ru.growerhub.backend.zigbee.contract.ZigbeePairing> coordinators) {
         public Observations(UUID generation, List<ru.growerhub.backend.common.contract.FarmReading> readings) {

@@ -45,6 +45,7 @@ import ru.growerhub.backend.zigbee.contract.ZigbeeCommandPublishResult;
 import ru.growerhub.backend.automation.engine.FarmConfigurationService;
 import ru.growerhub.backend.automation.engine.FarmReleaseService;
 import ru.growerhub.backend.automation.engine.FarmTransferService;
+import ru.growerhub.backend.automation.engine.FarmActivityService;
 import ru.growerhub.backend.automation.contract.FarmExecutionData;
 import ru.growerhub.backend.automation.contract.ControlData;
 import ru.growerhub.backend.automation.contract.RuleData;
@@ -172,6 +173,7 @@ public class AutomationFacade {
     private final FarmConfigurationService farmConfiguration;
     private final FarmReleaseService farmReleases;
     private final FarmTransferService farmTransfer;
+    private final FarmActivityService activity;
     private final FarmExecutionData.PairingGateway pairingGateway;
 
     public AutomationFacade(
@@ -199,7 +201,8 @@ public class AutomationFacade {
             java.time.Clock clock,
             WateringPlanEngine wateringPlans,
             WateringPlanSettings wateringPlanSettings,
-            WeatherSettings weatherSettings, WeatherForecastGateway weatherForecast, ObjectProvider<DemoFacade> demos, RuleService rules, ControlService controls, FarmExecutionService execution, FarmConfigurationService farmConfiguration, FarmReleaseService farmReleases, FarmExecutionData.PairingGateway pairingGateway, FarmTransferService farmTransfer
+            WeatherSettings weatherSettings, WeatherForecastGateway weatherForecast, ObjectProvider<DemoFacade> demos, RuleService rules, ControlService controls, FarmExecutionService execution, FarmConfigurationService farmConfiguration, FarmReleaseService farmReleases, FarmExecutionData.PairingGateway pairingGateway, FarmTransferService farmTransfer,
+            FarmActivityService activity
     ) {
         this.homeAuth = homeAuth;
         this.pairing = pairing;
@@ -233,6 +236,7 @@ public class AutomationFacade {
         this.farmReleases=farmReleases;
         this.pairingGateway=pairingGateway;
         this.farmTransfer=farmTransfer;
+        this.activity=activity;
     }
 
     @Transactional(readOnly = true)
@@ -558,17 +562,38 @@ public class AutomationFacade {
         return true;
     }
 
+    public FarmExecutionData.Activity localFarmActivity(FarmExecutionData.NodeWork node,FarmExecutionData.ActivityReceipt previous) {
+        var f=execution.settingsLocal(node.farmId(),node.generation());
+        var keys=execution.exchangeZones(f,node.revision());
+        var owner=new AuthenticatedUser(requireRoom(f.farmId).getUserId(),"user");
+        var farm=getFarmsOverview(owner).farms().stream().filter(it->it.id().equals(f.farmId)).findFirst().orElseThrow();
+        return activity.snapshot(f,keys,owner,farm,previous);
+    }
+
+    public FarmExecutionData.ActivityReceipt receiveFarmActivity(int id,String link,FarmExecutionData.Activity report) {
+        var f=execution.settingsCloud(id,link,report.generation());
+        var keys=execution.exchangeZones(f,report.revision());
+        return activity.accept(f,keys,new AuthenticatedUser(requireRoom(id).getUserId(),"user"),report);
+    }
+
+    private WateringExchange.Scope wateringScope(FarmExecutionEntity farm,long revision) {
+        var s=execution.wateringScope(farm,revision);
+        var placed=boxPlantRepository.findAllByBox_IdIn(List.copyOf(s.zones().keySet())).stream()
+                .map(AutomationBoxPlantEntity::getPlantId).collect(Collectors.toSet());
+        return new WateringExchange.Scope(s.farmId(),s.ownerId(),s.generation(),s.routes(),s.zones(),placed);
+    }
+
     public WateringExchange.Page localWateringHistory(FarmExecutionData.NodeWork node,WateringExchange.Page previous) {
         var f=execution.settingsLocal(node.farmId(),node.generation());
-        var scope=execution.wateringScope(f,node.revision());
-        List<Long> accepted=previous!=null && f.generation.equals(previous.generation()) &&
-                f.revision==previous.revision() && f.standbyEpoch==previous.epoch() ? previous.accepted() : List.of();
+        var scope=wateringScope(f,node.revision());
+        var accepted=previous!=null && f.generation.equals(previous.generation()) &&
+                f.revision==previous.revision() && f.standbyEpoch==previous.epoch() ? previous.receipt() : WateringExchange.Receipt.EMPTY;
         return pumpFacade.wateringPage(scope,f.revision,f.standbyEpoch,true,accepted);
     }
 
     public WateringExchange.Page exchangeWateringHistory(int id,String link,WateringExchange.Page page) {
         var f=execution.settingsCloud(id,link,page.generation());
-        var scope=execution.wateringScope(f,page.revision());
+        var scope=wateringScope(f,page.revision());
         if (f.standbyEpoch!=page.epoch()) throw new DomainException("conflict","Поколение исполнителя изменилось");
         var accepted=pumpFacade.receiveWateringPage(scope,page);
         var reply=pumpFacade.wateringPage(scope,f.revision,f.standbyEpoch,false,accepted);
@@ -578,11 +603,11 @@ public class AutomationFacade {
 
     public WateringExchange.Page receiveWateringHistory(FarmExecutionData.NodeWork node,WateringExchange.Page reply) {
         var f=execution.settingsLocal(node.farmId(),node.generation());
-        var scope=execution.wateringScope(f,node.revision());
+        var scope=wateringScope(f,node.revision());
         if (f.revision!=reply.revision() || f.standbyEpoch!=reply.epoch())
             throw new DomainException("conflict","Поколение исполнителя изменилось");
         var accepted=pumpFacade.receiveWateringPage(scope,reply);
-        return new WateringExchange.Page(f.generation,f.revision,f.standbyEpoch,List.of(),List.of(),accepted);
+        return new WateringExchange.Page(f.generation,f.revision,f.standbyEpoch,List.of(),List.of(),accepted.sessions(),List.of(),accepted.direct());
     }
 
     public FarmExecutionData.Observations localFarmReadings(FarmExecutionData.NodeWork node) {
@@ -1042,9 +1067,15 @@ public class AutomationFacade {
     }
 
     @Transactional(readOnly = true)
-    public List<RuleData.Rule> listRules(AuthenticatedUser user) { return rules.list(user); }
+    public List<RuleData.Rule> listRules(AuthenticatedUser user) {
+        return rules.list(user).stream().map(r->displayRule(r,user)).toList();
+    }
+    private RuleData.Rule displayRule(RuleData.Rule r,AuthenticatedUser user) {
+        var trace=activity.trace(user.id(),r);
+        return trace==null ? r : new RuleData.Rule(r.id(),r.revision(),r.enabled(),r.definition(),r.description(),r.updatedAt(),trace.reason());
+    }
     @Transactional(readOnly = true)
-    public RuleData.Rule getRule(UUID id, AuthenticatedUser user) { return rules.get(id, user); }
+    public RuleData.Rule getRule(UUID id, AuthenticatedUser user) { return displayRule(rules.get(id,user),user); }
     @Transactional(readOnly = true)
     public RuleData.Preview previewRule(UUID id, RuleData.Definition definition, AuthenticatedUser user) { return rules.preview(id, definition, user); }
     public Map<String, Object> ruleSchema() { return rules.schema(); }
@@ -1055,7 +1086,10 @@ public class AutomationFacade {
     @Transactional(readOnly = true)
     public List<RuleData.Version> ruleVersions(UUID id, AuthenticatedUser user) { return rules.versions(id, user); }
     @Transactional(readOnly = true)
-    public List<RuleData.Run> ruleHistory(UUID id, AuthenticatedUser user) { return rules.history(id, user); }
+    public List<RuleData.Run> ruleHistory(UUID id, AuthenticatedUser user) {
+        var trace=activity.trace(user.id(),rules.get(id,user));
+        return trace==null ? rules.history(id,user) : trace.events();
+    }
     @Transactional(readOnly = true)
     public String ruleFingerprint(RuleData.Definition definition, AuthenticatedUser user) { return rules.fingerprint(definition, user); }
     @Transactional(readOnly = true)
@@ -1252,6 +1286,11 @@ public class AutomationFacade {
     public AutomationData.FarmsOverview getFarmsOverview(AuthenticatedUser user) {
         requireAuthenticated(user);
         return buildFarmsOverview(user);
+    }
+
+    @Transactional(readOnly=true)
+    public AutomationData.FarmsOverview displayedFarms(AuthenticatedUser user) {
+        return activity.display(getFarmsOverview(user),user.id());
     }
 
     public AutomationData.FarmsOverview setUserScenariosEnabled(

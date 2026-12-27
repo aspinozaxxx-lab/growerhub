@@ -22,6 +22,7 @@ public class WateringHistoryService {
     private final PumpWateringSessionBoxRepository boxes;
     private final PumpWateringSessionPlantRepository plants;
     private final PumpRepository pumps;
+    private final PumpPlantBindingRepository bindings;
     private final DeviceFacade devices;
     private final ZigbeeFacade zigbee;
     private final PlantFacade garden;
@@ -32,12 +33,12 @@ public class WateringHistoryService {
     private final Duration tolerance;
 
     public WateringHistoryService(PumpWateringSessionRepository sessions, PumpWateringSessionBoxRepository boxes,
-            PumpWateringSessionPlantRepository plants, PumpRepository pumps, @Lazy DeviceFacade devices,
+            PumpWateringSessionPlantRepository plants, PumpRepository pumps, PumpPlantBindingRepository bindings, @Lazy DeviceFacade devices,
             ZigbeeFacade zigbee, PlantFacade garden, JournalFacade journal, PumpSessionService watering, Clock clock,
             @Value("${deployment.local.watering-batch-size}") int limit,
             @Value("${deployment.local.reading-clock-tolerance}") Duration tolerance) {
         this.sessions=sessions; this.boxes=boxes; this.plants=plants; this.pumps=pumps; this.devices=devices;
-        this.zigbee=zigbee; this.garden=garden; this.journal=journal; this.watering=watering;
+        this.zigbee=zigbee; this.garden=garden; this.journal=journal; this.watering=watering; this.bindings=bindings;
         this.clock=clock; this.limit=limit; this.tolerance=tolerance;
     }
 
@@ -83,7 +84,20 @@ public class WateringHistoryService {
         return board!=null && Objects.equals(board.userId(),scope.ownerId()) && s.getDeviceKey().equals(board.deviceId()) ? path : null;
     }
 
-    public Page outgoing(Scope scope, long revision, long epoch, boolean home, List<Long> accepted) {
+    // Pryamoj pusk bez seansa teplitsy mozhet otnositsya tolko k svoemu razmeshhennomu rasteniyu i nasosu.
+    private Set<Integer> directPlants(Scope scope) {
+        var result=new HashSet<Integer>();
+        if (scope.placedPlants().isEmpty()) return result;
+        for (var board:devices.listMyDevices(scope.ownerId())) {
+            if (!Objects.equals(board.userId(),scope.ownerId()) || !scope.routes().contains("gh/dev/"+board.deviceId())) continue;
+            var ids=pumps.findAllByDeviceId(board.id()).stream().map(PumpEntity::getId).toList();
+            if (!ids.isEmpty()) for (var b:bindings.findAllByPump_IdIn(ids))
+                if (scope.placedPlants().contains(b.getPlantId())) result.add(b.getPlantId());
+        }
+        return result;
+    }
+
+    public Page outgoing(Scope scope, long revision, long epoch, boolean home, Receipt accepted) {
         var live=new ArrayList<Live>();
         if (home) {
             for (var s:sessions.findAllByActiveDeviceKeyIsNotNullOrderByIdAsc()) {
@@ -98,7 +112,8 @@ public class WateringHistoryService {
         }
         var cycles=new ArrayList<Cycle>();
         var pending=sessions.pendingHistory(scope.ownerId(),scope.farmId(),scope.generation(),PageRequest.of(0,limit));
-        var keys=pending.isEmpty() ? Map.<Integer,UUID>of() : garden.farmPlantKeys(scope.ownerId());
+        var direct=journal.directWaterings(scope.ownerId(),directPlants(scope),scope.generation(),limit);
+        var keys=pending.isEmpty() && direct.isEmpty() ? Map.<Integer,UUID>of() : garden.farmPlantKeys(scope.ownerId());
         var attempted=LocalDateTime.ofInstant(clock.instant(),ZoneOffset.UTC);
         for (var s:pending) {
             // Esli zona eshche ne prishla, ne blokiruem ostalnye stranitsy istorii.
@@ -128,14 +143,17 @@ public class WateringHistoryService {
                     s.getStartedAt(),s.getFinishedAt(),s.getMeasuredWaterVolumeL(),s.getPlannedWaterVolumeL(),
                     s.getPh(),s.getFertilizersPerLiter(),s.isJournalEligible(),execution(s.getExecutionKey(),scope.zones(),true),zones));
         }
-        return new Page(scope.generation(),revision,epoch,cycles,live,accepted);
+        var samples=direct.stream().filter(d->keys.containsKey(d.plant()) && d.volume()!=null)
+                .map(d->new Direct(d.id(),keys.get(d.plant()),d.at(),d.seconds(),d.volume(),d.ph(),d.fertilizers())).toList();
+        return new Page(scope.generation(),revision,epoch,cycles,live,accepted.sessions(),samples,accepted.direct());
     }
 
     private static boolean volume(Double x) { return x==null || Double.isFinite(x) && x>=0; }
 
-    public List<Long> receive(Scope scope, Page page) {
+    public Receipt receive(Scope scope, Page page) {
         if (page.cycles()==null || page.cycles().size()>limit || page.accepted()==null || page.accepted().size()>limit ||
-                page.live()==null || page.live().size()>limit || !scope.generation().equals(page.generation())) throw invalid();
+                page.live()==null || page.live().size()>limit || page.direct().size()>limit ||
+                page.acceptedDirect().size()>limit || !scope.generation().equals(page.generation())) throw invalid();
         if (page.live().stream().anyMatch(e->e==null || e.zone()==null || e.started()==null || e.seconds()<0 ||
                 e.phase()==null || !Set.of("running","pause","stopping").contains(e.phase())) ||
                 page.accepted().stream().anyMatch(Objects::isNull)) throw invalid();
@@ -151,7 +169,7 @@ public class WateringHistoryService {
             }
         }
         var zoneIds=reverse(scope.zones());
-        var plantIds=page.cycles().isEmpty() ? Map.<UUID,Integer>of() : reverse(garden.farmPlantKeys(scope.ownerId()));
+        var plantIds=page.cycles().isEmpty() && page.direct().isEmpty() ? Map.<UUID,Integer>of() : reverse(garden.farmPlantKeys(scope.ownerId()));
         var accepted=new ArrayList<Long>();
         var latest=LocalDateTime.ofInstant(clock.instant().plus(tolerance),ZoneOffset.UTC);
         for (var c:page.cycles()) {
@@ -167,7 +185,19 @@ public class WateringHistoryService {
                     !plantIds.containsKey(p.key()) || !volume(p.litres()) || p.seconds()!=null && p.seconds()<0))) continue;
             if (merge(scope,c,zoneIds,plantIds)) accepted.add(c.id());
         }
-        return accepted;
+        var rows=new ArrayList<JournalFacade.DirectWatering>();
+        if (!page.direct().isEmpty() || !page.acceptedDirect().isEmpty()) {
+            var allowed=directPlants(scope);
+            for (var d:page.direct()) {
+                if (d==null || d.plant()==null || d.at()==null || d.at().isAfter(latest) || d.seconds()<0 ||
+                        d.volume()==null || !volume(d.volume()) || d.ph()!=null && !Double.isFinite(d.ph())) throw invalid();
+                Integer plant=plantIds.get(d.plant());
+                if (plant!=null && allowed.contains(plant))
+                    rows.add(new JournalFacade.DirectWatering(d.id(),plant,d.at(),d.seconds(),d.volume(),d.ph(),d.fertilizers()));
+            }
+            journal.receiveDirectWaterings(scope.ownerId(),allowed,scope.generation(),rows,page.acceptedDirect());
+        }
+        return new Receipt(accepted,rows.stream().map(JournalFacade.DirectWatering::id).toList());
     }
 
     private boolean merge(Scope scope, Cycle c, Map<UUID,Integer> zoneIds, Map<UUID,Integer> plantIds) {

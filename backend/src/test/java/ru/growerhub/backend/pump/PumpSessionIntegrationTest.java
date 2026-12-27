@@ -102,7 +102,7 @@ class PumpSessionIntegrationTest extends IntegrationTestBase {
         var scope=historyScope(f);
         var cycle=cycle(f,scope);
         var message=new Page(scope.generation(),3,1,List.of(cycle),List.of(),List.of());
-        assertEquals(List.of(75L),pumpFacade.receiveWateringPage(scope,message));
+        assertEquals(List.of(75L),pumpFacade.receiveWateringPage(scope,message).sessions());
         long id=jdbcTemplate.queryForObject("select id from pump_watering_sessions",Long.class);
         assertEquals("watering:701:schedule:2026-10-12:16:00",
                 jdbcTemplate.queryForObject("select execution_key from pump_watering_sessions",String.class));
@@ -112,8 +112,8 @@ class PumpSessionIntegrationTest extends IntegrationTestBase {
         jdbcTemplate.update("delete from pump_watering_session_boxes");
         jdbcTemplate.update("update pump_watering_sessions set journal_eligible=false, completion_reason='executor_transfer',history_generation=null");
         assertEquals(0,pumpFacade.boxStatistics(BOX_ID,"month",20,null).sessionCount());
-        assertEquals(List.of(75L),pumpFacade.receiveWateringPage(scope,message));
-        assertEquals(List.of(75L),pumpFacade.receiveWateringPage(scope,message));
+        assertEquals(List.of(75L),pumpFacade.receiveWateringPage(scope,message).sessions());
+        assertEquals(List.of(75L),pumpFacade.receiveWateringPage(scope,message).sessions());
         var result=pumpFacade.boxStatistics(BOX_ID,"month",20,null);
         assertEquals(1,result.sessionCount());
         assertEquals(60,result.activeDurationS());
@@ -124,14 +124,42 @@ class PumpSessionIntegrationTest extends IntegrationTestBase {
         assertNull(result.activeSession());
         assertEquals(1,wateringDetailsRepository.count());
         assertEquals(0,metricRepository.count());
-        assertTrue(pumpFacade.wateringPage(scope,3,1,true,List.of()).cycles().isEmpty());
+        assertTrue(pumpFacade.wateringPage(scope,3,1,true,Receipt.EMPTY).cycles().isEmpty());
         var next=historyScope(f);
-        var page=pumpFacade.wateringPage(next,3,1,true,List.of());
+        var page=pumpFacade.wateringPage(next,3,1,true,Receipt.EMPTY);
         assertEquals(1,page.cycles().size());
         assertEquals(id,page.cycles().getFirst().id());
-        assertEquals(page,pumpFacade.wateringPage(next,3,1,true,List.of()));
+        assertEquals(page,pumpFacade.wateringPage(next,3,1,true,Receipt.EMPTY));
         pumpFacade.receiveWateringPage(next,new Page(next.generation(),3,1,List.of(),List.of(),List.of(id)));
-        assertTrue(pumpFacade.wateringPage(next,3,1,true,List.of()).cycles().isEmpty());
+        assertTrue(pumpFacade.wateringPage(next,3,1,true,Receipt.EMPTY).cycles().isEmpty());
+        org.mockito.Mockito.verifyNoInteractions(commandGateway);
+    }
+
+    @Test
+    void directPumpReadingsBelongToTheBoundPlantAndDoNotInflateGreenhouseTotals() {
+        var f=fixture("direct",true);
+        var base=historyScope(f);
+        var plant=f.plant().getId();
+        var key=plantRepository.findById(plant).orElseThrow().getFarmLinkId();
+        var scope=new Scope(base.farmId(),base.ownerId(),base.generation(),base.routes(),base.zones(),java.util.Set.of(plant));
+        var sample=new Direct(78,key,LocalDateTime.now(ZoneOffset.UTC).minusMinutes(1).withNano(0),3,0.002,null,null);
+        var page=new Page(base.generation(),3,1,List.of(),List.of(),List.of(),List.of(sample),List.of());
+        assertTrue(pumpFacade.receiveWateringPage(scope,page).empty());
+        jdbcTemplate.update("insert into pump_plant_bindings(pump_id,plant_id,rate_ml_per_hour) values(?,?,?)",
+                f.pump().getId(),plant,2000);
+        assertTrue(pumpFacade.receiveWateringPage(base,page).empty());
+        assertEquals(List.of(78),pumpFacade.receiveWateringPage(scope,page).direct());
+        assertEquals(List.of(78),pumpFacade.receiveWateringPage(scope,page).direct());
+        assertEquals(1,wateringDetailsRepository.count());
+        assertEquals(1,metricRepository.count());
+        assertEquals(0,pumpFacade.boxStatistics(BOX_ID,"month",20,null).sessionCount());
+        assertTrue(pumpFacade.wateringPage(scope,3,1,true,Receipt.EMPTY).direct().isEmpty());
+        jdbcTemplate.update("update plant_journal_watering_details set history_generation=null");
+        var reply=pumpFacade.wateringPage(scope,3,1,true,Receipt.EMPTY);
+        assertEquals(1,reply.direct().size());
+        pumpFacade.receiveWateringPage(scope,new Page(base.generation(),3,1,List.of(),List.of(),List.of(),List.of(),
+                List.of(reply.direct().getFirst().id())));
+        assertTrue(pumpFacade.wateringPage(scope,3,1,true,Receipt.EMPTY).direct().isEmpty());
         org.mockito.Mockito.verifyNoInteractions(commandGateway);
     }
 
@@ -145,16 +173,16 @@ class PumpSessionIntegrationTest extends IntegrationTestBase {
         long id=jdbcTemplate.queryForObject("select id from pump_watering_sessions",Long.class);
         jdbcTemplate.update("delete from plant_journal_watering_details");
         jdbcTemplate.update("delete from plant_journal_entries");
-        assertEquals(1,pumpFacade.wateringPage(scope,3,1,false,List.of()).cycles().size());
+        assertEquals(1,pumpFacade.wateringPage(scope,3,1,false,Receipt.EMPTY).cycles().size());
         var ack=new Page(scope.generation(),3,1,List.of(),List.of(),List.of(id));
         pumpFacade.receiveWateringPage(scope,ack);
         assertEquals(1,wateringDetailsRepository.count());
-        assertEquals(List.of(75L),pumpFacade.receiveWateringPage(scope,page));
+        assertEquals(List.of(75L),pumpFacade.receiveWateringPage(scope,page).sessions());
         assertEquals(1,wateringDetailsRepository.count());
         assertEquals(1,pumpFacade.boxStatistics(BOX_ID,"month",20,null).sessionCount());
-        assertTrue(pumpFacade.wateringPage(scope,3,1,false,List.of()).cycles().isEmpty());
+        assertTrue(pumpFacade.wateringPage(scope,3,1,false,Receipt.EMPTY).cycles().isEmpty());
         jdbcTemplate.update("update pump_watering_session_plants set owner_id=null");
-        assertTrue(pumpFacade.wateringPage(historyScope(f),3,1,false,List.of()).cycles().isEmpty());
+        assertTrue(pumpFacade.wateringPage(historyScope(f),3,1,false,Receipt.EMPTY).cycles().isEmpty());
         org.mockito.Mockito.verifyNoInteractions(commandGateway);
     }
 
@@ -168,18 +196,18 @@ class PumpSessionIntegrationTest extends IntegrationTestBase {
         assertThrows(DomainException.class,()->pumpFacade.receiveWateringPage(badRoute,page));
         assertThrows(DomainException.class,()->pumpFacade.receiveWateringPage(historyScope(f),page));
         var badZone=new Scope(91,scope.ownerId(),scope.generation(),scope.routes(),java.util.Map.of());
-        assertTrue(pumpFacade.receiveWateringPage(badZone,page).isEmpty());
+        assertTrue(pumpFacade.receiveWateringPage(badZone,page).empty());
         var other=fixture("other",true);
         var badOwner=new Scope(91,other.user().id(),scope.generation(),scope.routes(),scope.zones());
-        assertTrue(pumpFacade.receiveWateringPage(badOwner,page).isEmpty());
+        assertTrue(pumpFacade.receiveWateringPage(badOwner,page).empty());
         assertEquals(0,jdbcTemplate.queryForObject("select count(*) from pump_watering_sessions",Integer.class));
         var active=start(f,PumpSessionData.MODE_TIMED,120,null,false,null,null,60,List.of());
-        var report=pumpFacade.wateringPage(scope,1,1,true,List.of());
+        var report=pumpFacade.wateringPage(scope,1,1,true,Receipt.EMPTY);
         assertTrue(report.cycles().isEmpty());
         assertEquals(1,report.live().size());
-        assertTrue(pumpFacade.wateringPage(scope,1,1,false,List.of()).live().isEmpty());
+        assertTrue(pumpFacade.wateringPage(scope,1,1,false,Receipt.EMPTY).live().isEmpty());
         jdbcTemplate.update("update pump_watering_sessions set started_at=? where id=?",cycle.start(),active.id());
-        assertTrue(pumpFacade.receiveWateringPage(scope,page).isEmpty());
+        assertTrue(pumpFacade.receiveWateringPage(scope,page).empty());
         assertEquals(1,jdbcTemplate.queryForObject("select count(*) from pump_watering_sessions where active_device_key is not null",Integer.class));
         assertEquals(0,wateringDetailsRepository.count());
     }

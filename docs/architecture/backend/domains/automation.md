@@ -9,6 +9,7 @@
 ## Публичный Facade
 
 - `localWateringHistory`, `exchangeWateringHistory`, `receiveWateringHistory` — сверка истории исполнителей своей фермы по ADR-014.
+- `localFarmActivity`, `receiveFarmActivity`, `displayedFarms` — снимок состояния сценариев домашнего исполнителя для интерфейса. Запуски и действия из него не используются для управления оборудованием.
 
 `AutomationFacade`
 

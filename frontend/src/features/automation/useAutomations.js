@@ -33,6 +33,31 @@ export default function useAutomations() {
 
   useEffect(() => { load(); }, [load]);
 
+  useEffect(() => {
+    if (busy || !overview || Object.keys(drafts).length) return undefined;
+    let active = true;
+    let pending = false;
+    const refresh = async () => {
+      if (pending || locked.current || document.visibilityState !== 'visible') return;
+      pending = true;
+      try {
+        const fresh = await fetchFarmsOverview();
+        if (active && !locked.current) setOverview(fresh);
+      } catch {
+        // Pri kratkom obryve sohranyaem poslednij snimok do sleduyushchego zaprosa.
+      } finally {
+        pending = false;
+      }
+    };
+    const timer = window.setInterval(refresh, 10000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [busy, drafts, overview]);
+
   const keyFor = (greenhouse, type) => `${greenhouse.id}:${type}`;
   const scenarioFor = (greenhouse, type) => createScenarioDrafts(greenhouse)[type];
   const configFor = (greenhouse, type) => ({

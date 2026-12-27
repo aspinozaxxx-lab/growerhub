@@ -8,15 +8,23 @@ export default function useRules({ refreshKey, selectedId, onClose }) {
   const [preview, setPreview] = useState(null); const [history, setHistory] = useState([]); const [versions, setVersions] = useState([]);
   const [detailLoading, setDetailLoading] = useState(false); const locked = useRef(false); const live = useRef(true);
   const selected = rules.find(r => r.id === selectedId) || null;
+  const detailsFor = useRef(null);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const load = useCallback(async () => { const rows = await ruleRequest(); if (live.current) { setRules(rows); setLoaded(true); } }, []);
   useEffect(() => { if (refreshKey) load().catch(e => { if (live.current) setError(e.message); }); }, [refreshKey, load]);
   useEffect(() => {
-    let keep = true; setPreview(null); setHistory([]); setVersions([]); setError('');
+    let keep = true;
+    const version = selected ? `${selected.id}:${selected.revision}` : null;
+    if (selected && detailsFor.current === version) {
+      ruleRequest(`/${selected.id}/history`).then(h => { if (keep) setHistory(h); }).catch(() => {});
+      return () => { keep = false; };
+    }
+    detailsFor.current = null;
+    setPreview(null); setHistory([]); setVersions([]); setError('');
     if (!selected) { setDetailLoading(false); return undefined; }
     setDetailLoading(true);
     Promise.all([ruleRequest(`/${selected.id}/versions`), ruleRequest(`/${selected.id}/history`), ruleRequest(`/preview?id=${selected.id}`, 'POST', selected.definition)])
-      .then(([v, h, p]) => { if (keep) { setVersions(v); setHistory(h); setPreview(p); } })
+      .then(([v, h, p]) => { if (keep) { detailsFor.current = version; setVersions(v); setHistory(h); setPreview(p); } })
       .catch(e => { if (keep) setError(e.message); })
       .finally(() => { if (keep) setDetailLoading(false); });
     return () => { keep = false; };

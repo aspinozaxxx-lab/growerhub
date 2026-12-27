@@ -40,13 +40,18 @@ public class FarmExecutionService {
     private final Map<Integer,LiveReport> liveWatering=new java.util.concurrent.ConcurrentHashMap<>();
 
     public WateringExchange.Scope wateringScope(FarmExecutionEntity f,long revision) {
+        var zoneKeys=exchangeZones(f,revision);
+        return new WateringExchange.Scope(f.farmId,rooms.findById(f.farmId).orElseThrow().getUserId(),
+                f.generation,registeredRoutes(f.farmId),zoneKeys);
+    }
+
+    public Map<Integer,UUID> exchangeZones(FarmExecutionEntity f,long revision) {
         if (f.revision!=revision || leased(f) || f.handoffId!=null ||
                 f.standbyPhase!=null && !"local".equals(f.standbyPhase))
             throw conflict("Исполнитель фермы изменился");
         var zoneKeys=new HashMap<Integer,UUID>();
         for (var b:boxes.findAllByRoom_IdOrderByNameAscIdAsc(f.farmId)) zoneKeys.put(b.getId(),b.getFarmLinkId());
-        return new WateringExchange.Scope(f.farmId,rooms.findById(f.farmId).orElseThrow().getUserId(),
-                f.generation,registeredRoutes(f.farmId),zoneKeys);
+        return zoneKeys;
     }
 
     public void rememberWatering(FarmExecutionEntity f, WateringExchange.Page page) {
