@@ -12,7 +12,7 @@ import ru.growerhub.backend.plant.contract.PlantInfo;
 class RuleEvaluatorTest {
     final ObjectMapper json = new ObjectMapper();
     final RuleEvaluator engine = new RuleEvaluator(new RuleSettings(50, 16, 5, 64, 60, 86400, 300, 1800, 900, 60, 5000, 60, 50, 31536000, 1800, 90, 3, 64),
-            new ru.growerhub.backend.common.config.automation.ControlSettings(1000, 30, 120, 120, 10, 20, 200, 1, 100, 1, 86400, 900, 16, 90, 90, 200, 3600000));
+            new ru.growerhub.backend.common.config.automation.ControlSettings(1000, 30, 120, 120, 10, 20, 200, 1, 100, 1, 86400, 900, 16, 90, 90, 200, 3600000, 10));
     final Instant at = Instant.parse("2026-10-18T09:00:00Z");
     JsonNode node(String text) throws Exception { return json.readTree(text); }
     Definition rule(JsonNode condition) throws Exception {

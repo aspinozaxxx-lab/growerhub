@@ -330,8 +330,8 @@ public class RuleService {
         var check = evaluator.conditions(definition, snapshot(user).context(), (ObjectNode) read(rule.runtimeJson));
         return check.valid() && (check.value() || started && "finish".equals(definition.trigger().path("onConditionLoss").asText()));
     }
-    public Map<Integer, String> controlInputWarnings(AuthenticatedUser user) {
-        var snapshot = snapshot(user); var result = new HashMap<Integer, String>();
+    public Map<Integer, Map<String, String>> controlInputWarnings(AuthenticatedUser user) {
+        var snapshot = snapshot(user); var result = new HashMap<Integer, Map<String, String>>();
         for (var row : rules.findByUserIdOrderByUpdatedAtDesc(user.id())) {
             if (!row.enabled) continue;
             var d = definition(row.definitionJson);
@@ -339,7 +339,8 @@ public class RuleService {
             String issue = evaluator.unavailableInput(d, snapshot.context(), (ObjectNode) read(row.runtimeJson));
             if (issue == null) continue;
             for (var action : d.actions()) if (Set.of("hold", "set").contains(action.path("type").asText()))
-                result.putIfAbsent(action.path("resourceId").asInt(), "«" + d.name() + "»: " + issue);
+                result.computeIfAbsent(action.path("resourceId").asInt(), ignored -> new LinkedHashMap<>())
+                        .put(row.id.toString(), "«" + d.name() + "»: " + issue);
         }
         for (var farm : snapshot.farms().farms()) {
             if (!farm.enabled()) continue;
@@ -349,13 +350,14 @@ public class RuleService {
         }
         return result;
     }
-    private void fixedWarnings(List<ScenarioConfig> configs, List<ScenarioState> states, FarmsOverview farms, Map<Integer, String> warnings) {
+    private void fixedWarnings(List<ScenarioConfig> configs, List<ScenarioState> states, FarmsOverview farms, Map<Integer, Map<String, String>> warnings) {
         for (var config : configs) if (config.enabled()) {
             var state = states.stream().filter(s -> s.scenarioType().equals(config.scenarioType())).findFirst().orElse(null);
             var targets = fixedWrites(config, farms);
             for (var r : allResources(farms)) if (targets.contains(r.id())) {
                 String issue = fixedInputIssue(config, state, farms, r);
-                if (issue != null) warnings.putIfAbsent(r.id(), scenarioName(config.scenarioType()) + ": " + issue);
+                if (issue != null) warnings.computeIfAbsent(r.id(), ignored -> new LinkedHashMap<>())
+                        .put(config.scopeType() + ":" + config.scopeId() + ":" + config.scenarioType(), scenarioName(config.scenarioType()) + ": " + issue);
             }
         }
     }

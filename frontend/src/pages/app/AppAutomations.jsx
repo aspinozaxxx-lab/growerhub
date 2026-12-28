@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import RuleCards, { RuleDetails } from '../../features/assistant/RuleCards';
 import useRules from '../../features/assistant/useRules';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -8,7 +8,7 @@ import AppPageState from '../../components/layout/AppPageState';
 import Button from '../../components/ui/Button';
 import Modal from '../../components/ui/Modal';
 import useCompactLayout from '../../components/layout/useCompactLayout';
-import { ClimateScenarioFields } from '../../features/farm/ClimateScenarioFields';
+import { ClimateReadings, ClimateScenarioFields } from '../../features/farm/ClimateScenarioFields';
 import { FARM_SCENARIO_TYPES, SCENARIO_LABELS, listOrEmpty } from '../../features/farm/farmModel';
 import LightScheduleRange from '../../features/automation/LightScheduleRange';
 import useAutomations from '../../features/automation/useAutomations';
@@ -70,12 +70,17 @@ function AppAutomations() {
   const { overview, farms, greenhouses, busy, error, notice } = automation;
   const [selectedId, setSelectedId] = useState(null);
   const [search, setSearch] = useSearchParams();
-  const closeRule = useCallback(() => setSearch(current => { const next = new URLSearchParams(current); next.delete('rule'); return next; }, { replace: true }), [setSearch]);
+  const closeRule = useCallback(rule => {
+    if (rule?.definition?.scopeType === 'BOX') setSelectedId(rule.definition.scopeId);
+    setSearch(current => { const next = new URLSearchParams(current); next.delete('rule'); return next; }, { replace: true });
+  }, [setSearch]);
   const custom = useRules({ refreshKey: overview, selectedId: search.get('rule'), onClose: closeRule });
   const openRule = rule => setSearch(current => { const next = new URLSearchParams(current); next.set('rule', rule.id); return next; });
   const scopedRule = custom.selected?.definition;
-  useEffect(() => { if (scopedRule?.scopeType === 'BOX') setSelectedId(scopedRule.scopeId); }, [scopedRule?.scopeType, scopedRule?.scopeId]);
-  const selected = greenhouses.find((greenhouse) => greenhouse.id === selectedId) || greenhouses[0];
+  const visibleId = scopedRule?.scopeType === 'BOX' ? scopedRule.scopeId : selectedId;
+  const selected = greenhouses.find((greenhouse) => greenhouse.id === visibleId) || greenhouses[0];
+  const climateState = selected?.states?.find(state => state.scenario_type === CLIMATE && state.status !== 'disabled');
+  const climateIssue = climateState?.runtime?.exhaust_unavailable_reason || climateState?.unavailable_reason;
   const allScenarios = farms.flatMap((farm) => [
     ...listOrEmpty(farm.scenarios),
     ...listOrEmpty(farm.greenhouses).flatMap((greenhouse) => listOrEmpty(greenhouse.scenarios)),
@@ -130,7 +135,7 @@ function AppAutomations() {
             </header>
             <fieldset disabled={Boolean(busy)}>
               <ClimateScenarioFields config={automation.configFor(selected, CLIMATE)}
-                readiness={selected.readiness?.[CLIMATE]} runtime={selected.states?.find(state => state.scenario_type === CLIMATE)?.runtime}
+                readiness={selected.readiness?.[CLIMATE]} runtime={climateState?.runtime} issue={climateIssue}
                 onChange={(field, value) => automation.patchConfig(selected, CLIMATE, { [field]: value })} />
             </fieldset>
             <footer><Button type="submit" variant="secondary" size="sm" disabled={Boolean(busy) || !automation.isDirty(selected, CLIMATE)}
@@ -262,6 +267,7 @@ function AppAutomations() {
                 </strong></span>
                 <span><small>{t('Охлаждение · запрос / снять')}</small><strong>&gt; {display(climate.ac_request_above_c)}° / &lt; {display(climate.ac_clear_below_c)}°</strong></span>
               </button>
+              <ClimateReadings runtime={climateState?.runtime} issue={climateIssue} />
               <SettingsState greenhouse={selected} type={CLIMATE} automation={automation} pendingOnly />
             </section>
             <section className="automations-settings-panel automations-compact-panel">
@@ -293,7 +299,7 @@ function AppAutomations() {
         <RuleCards key={greenhouse.id} rules={custom.rules} scopeType="BOX" scopeId={greenhouse.id} scopeName={greenhouse.name} onOpen={openRule} onToggle={custom.switchRule} busy={custom.busy} error={custom.error} errorRuleId={custom.errorRuleId} />)}
       {farms.filter(f => !greenhouses.length || custom.rules.some(r => r.definition.scopeType === 'ROOM' && r.definition.scopeId === f.id)).map(farm =>
         <RuleCards key={farm.id} rules={custom.rules} scopeType="ROOM" scopeId={farm.id} scopeName={farm.name} onOpen={openRule} onToggle={custom.switchRule} busy={custom.busy} error={custom.error} errorRuleId={custom.errorRuleId} />)}
-      <RuleDetails manager={custom} farms={farms} onClose={closeRule} compact={compact} />
+      <RuleDetails manager={custom} farms={farms} onClose={() => closeRule(custom.selected)} compact={compact} />
       {compact ? <Modal isOpen={editorType !== null} presentation="sheet"
         title={editorType === 'all' ? t('Все автоматизации') : `${selected?.name || ''} · ${t(SCENARIO_LABELS[editorType] || '')}`}
         onClose={() => setEditorType(null)}>

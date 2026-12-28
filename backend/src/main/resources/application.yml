@@ -419,6 +419,8 @@ automation:
     pending-ttl-seconds: 90
     # Maksimalnyj vozrast fakticheskogo sostoyaniya konkretnogo svojstva.
     freshness-seconds: 120
+    # Srok sostoyaniya sveta v uslovii novogo pravila. Podtverzhdenie komandy schitaetsya otdelno.
+    switch-input-minutes: 10
     # Srok aktualnosti trebovaniya vstroennogo scenariya bez novoj proverki.
     baseline-ttl-seconds: 120
     # Prioritet gotovyh raspisanij i klimata.
@@ -519,6 +521,12 @@ automation:
   wateringWorkerPeriodMs: 1000
   # Maksimal'nyj vozrast dannyh sensora dlya scenariev (min).
   staleSensorMinutes: 15
+  # Dlya redkih otchetov konkretnyh modelej tolko v klimate, ne v polive.
+  climate-model-minutes:
+    # Kombinirovannyj datchik peredaet pokazaniya pri izmenenii.
+    "[CS-201Z]": 45
+  # Zapas na periodicheskij otchet rozetki bez izmeneniya sostoyaniya.
+  switchOfflineMinutes: ${automation.controls.switch-input-minutes}
   # Pauza posle ruchnogo vmeshatel'stva (min).
   manualOverrideMinutes: 15
   # Porog statusa net svjazi dlya resursov (min).

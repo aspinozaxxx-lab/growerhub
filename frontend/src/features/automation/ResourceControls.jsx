@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Clock3, SlidersHorizontal } from 'lucide-react';
 import Button from '../../components/ui/Button';
 import { getCurrentLocale, translateApp as t } from '../../locales/i18n';
+import { formatDateTimeDDMMYYYY } from '../../utils/formatters';
 import { SCENARIO_LABELS, SLOT_ROLE_LABELS } from '../farm/farmModel';
 import useResourceControls from './useResourceControls';
 import './ResourceControls.css';
@@ -14,6 +15,9 @@ const time = value => value ? new Date(value.endsWith('Z') || /[+-]\d\d:\d\d$/.t
 const isManual = demand => demand.sourceType === 'manual';
 const sourceLabel = value => t(value === 'ROOM_CLIMATE' ? 'Климат фермы' : SCENARIO_LABELS[value] || value);
 const reasonLabel = value => {
+  if (value?.includes(' · ')) return value.split(' · ').map(reasonLabel).join(' · ');
+  const issue = /^(«.+»|Климат|Климат фермы|Освещение): (.+)$/.exec(value || '');
+  if (issue) return [t(issue[1]), t(issue[2])].join(' · ');
   const temperature = /^Температура (-?[\d.]+) °C$/.exec(value || '');
   const humidity = /^Влажность воздуха ([\d.]+)% выше порога ([\d.]+)%$/.exec(value || '');
   return temperature ? t('Температура {{temperature}} °C', { temperature: temperature[1] })
@@ -49,10 +53,13 @@ function ResourceControlRow({ resource, control, manager }) {
       {control?.expiresAt && <span><Clock3 size={13} aria-hidden="true" />{t('До {{time}}', { time: time(control.expiresAt) })}</span>}</p>
     {control?.desiredValue != null && <small className="resource-control-detail">{t('Должно быть: {{state}}', { state: valueLabel(control.desiredValue, resource) })}</small>}
     {control && status === 'idle' && <small className="resource-control-detail">{t('Сценарии не задают состояние. Устройство сохраняет последнее состояние.')}</small>}
-    {control && status !== 'idle' && <small className="resource-control-detail">{t(states[status] || status)}{control.reason ? ` · ${reasonLabel(control.reason)}` : ''}</small>}
+    {control && status !== 'idle' && <small className="resource-control-detail">{t(status === 'active' && control.actualConfirmed === false ? 'Нет свежего подтверждения устройства' : states[status] || status)}{control.reason ? ` · ${reasonLabel(control.reason)}` : ''}</small>}
+    {control?.actualAt && <small className="resource-control-detail">{t('Последнее показание')} · {formatDateTimeDDMMYYYY(control.actualAt)}</small>}
     {control?.selectionReason && <small className="resource-control-detail">{reasonLabel(control.selectionReason)}{control.priority != null ? ` · ${t('Приоритет')}: ${control.priority}` : ''}</small>}
     {control?.error && <p role="alert">{t(control.error)}</p>}
-    {control?.warning && <p className="resource-control-warning" role="status">{t('Нет данных для автоматизации')}: {reasonLabel(control.warning)}. {t('Аварийное состояние: {{state}}', { state: valueLabel(control.policy?.emergency, resource) })}</p>}
+    {control?.warning && <p className="resource-control-warning" role="status">{t('Нет данных для автоматизации')}: {reasonLabel(control.warning)}. {['rule', 'scenario'].includes(control.sourceType)
+      ? t('Управление продолжается по другому сценарию.')
+      : t('Аварийное состояние: {{state}}', { state: valueLabel(control.sourceType === 'emergency' ? control.desiredValue : control.policy?.emergency, resource) })}</p>}
     {control?.sources?.length > 0 && <div className="resource-control-sources"><h3>{t('Используют устройство')}</h3><ul>{control.sources.map(source => {
       const demand = control.demands?.find(d => d.sourceType === source.sourceType && d.sourceId === source.sourceId);
       return <li key={`${source.sourceType}:${source.sourceId}`}><Link to={source.sourceType === 'rule'
@@ -78,7 +85,8 @@ function ResourceControlRow({ resource, control, manager }) {
         <option value="OFF">{t('Выключено')}</option><option value="ON">{t('Включено')}</option></select></label>
       <label>{t('Если не хватает показаний')}<select value={policy.emergency} disabled={disabled} onChange={event => setPolicy({ ...policy, emergency: event.target.value })}>
         <option value="OFF">{t('Выключено')}</option><option value="ON">{t('Включено')}</option></select></label>
-      <small>{t('Базовое состояние действует между сценариями. Аварийное — при потере нужных им показаний; оно важнее сценариев. Временная ручная команда важнее обоих режимов.')}</small>
+      <small>{t('Между сценариями действует базовый режим. Если показания пропали и нет других команд от сценариев, действует аварийный. Ручная команда важнее обоих режимов.')}</small>
+      {resource.role === 'EXHAUST_SWITCH' && policy.revision === 0 && <small>{t('По умолчанию обдув, включённый климатом, продолжается при задержке показаний. Сохранение заменит это поведение выбранным аварийным состоянием.')}</small>}
       <small>{t('После восстановления показаний сценарии продолжат работу. Отключённая теплица задаёт устройству «выключено». Без связи команда ждёт подтверждения устройства.')}</small>
       <div><Button type="submit" variant="primary" size="sm" disabled={disabled}>{t('Сохранить режимы')}</Button><Button size="sm" disabled={disabled} onClick={() => setPolicy(null)}>{t('Отмена')}</Button></div>
     </form>}

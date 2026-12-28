@@ -1106,7 +1106,7 @@ public class AutomationFacade {
     @Transactional(readOnly = true)
     public boolean ruleControlConditionAllowed(UUID ruleId, int revision, AuthenticatedUser user, boolean started) { return rules.controlConditionAllowed(ruleId, revision, user, started); }
     @Transactional(readOnly = true)
-    public Map<Integer, String> controlInputWarnings(AuthenticatedUser user) { return rules.controlInputWarnings(user); }
+    public Map<Integer, Map<String, String>> controlInputWarnings(AuthenticatedUser user) { return rules.controlInputWarnings(user); }
     @Transactional(readOnly = true)
     public Map<Integer, List<ControlData.Source>> configuredControlSources(AuthenticatedUser user) { return rules.configuredControlSources(user); }
 
@@ -2881,6 +2881,10 @@ public class AutomationFacade {
         }
         runtime.remove("exhaust_unavailable_reason");
         runtime.remove("cooling_unavailable_reason");
+        runtime.remove("air_humidity_at");
+        runtime.remove("air_humidity_minutes");
+        runtime.remove("air_temperature_at");
+        runtime.remove("air_temperature_minutes");
         if (!readiness.ready()) {
             updateAcControlRuntime(
                     runtime,
@@ -2896,8 +2900,9 @@ public class AutomationFacade {
 
         AutomationResourceBindingEntity tempBinding = resource(AutomationData.SCOPE_BOX, box.getId(), AutomationData.ROLE_AIR_TEMPERATURE_SENSOR);
         AutomationResourceBindingEntity exhaustBinding = resource(AutomationData.SCOPE_BOX, box.getId(), AutomationData.ROLE_EXHAUST_SWITCH);
-        SensorValue temperature = readSensorValue(tempBinding, catalog);
-        if (temperature == null || temperature.value() == null || isStale(temperature.ts(), now)) {
+        var owner = new AuthenticatedUser(box.getRoom().getUserId(), userFacade.isDemoOwner(box.getRoom().getUserId()) ? "demo" : "user");
+        SensorValue temperature = climateObservation(tempBinding, catalog, owner, now, runtime, "air_temperature");
+        if (temperature == null) {
             updateAcControlRuntime(
                     runtime,
                     AC_PHASE_UNAVAILABLE,
@@ -2995,8 +3000,8 @@ public class AutomationFacade {
         var fan = resource(AutomationData.SCOPE_BOX, box.getId(), AutomationData.ROLE_EXHAUST_SWITCH);
         var humidityBinding = resource(AutomationData.SCOPE_BOX, box.getId(), AutomationData.ROLE_AIR_HUMIDITY_SENSOR);
         var temperatureBinding = resource(AutomationData.SCOPE_BOX, box.getId(), AutomationData.ROLE_AIR_TEMPERATURE_SENSOR);
-        var humidity = climateObservation(humidityBinding, catalog, owner, now);
-        var temperature = climateObservation(temperatureBinding, catalog, owner, now);
+        var humidity = climateObservation(humidityBinding, catalog, owner, now, runtime, "air_humidity");
+        var temperature = climateObservation(temperatureBinding, catalog, owner, now, runtime, "air_temperature");
         boolean combined = AutomationData.EXHAUST_MODE_COMBINED.equals(exhaustMode);
         boolean humidityAvailable = humidity != null && humidity.value() >= 0 && humidity.value() <= 100;
         double humidityThreshold = number(cfg.get("exhaust_humidity_above_percent"), 60.0);
@@ -3051,17 +3056,36 @@ public class AutomationFacade {
         markState(state, anyInput ? "active" : "stale", anyInput ? null : fanIssue, acRequest, now);
     }
 
-    private SensorValue climateObservation(AutomationResourceBindingEntity binding, Catalog catalog, AuthenticatedUser owner, LocalDateTime now) {
+    private int climateMinutes(AutomationResourceBindingEntity binding, Catalog catalog) {
+        if (binding != null && AutomationData.SOURCE_ZIGBEE_DEVICE.equals(binding.getSourceType())) {
+            var device = findZigbeeDevice(binding, catalog);
+            if (device != null && device.definition() instanceof Map<?, ?> definition && definition.get("model") instanceof String model)
+                return settings.climateMinutes(model);
+        }
+        return settings.getStaleSensorMinutes();
+    }
+
+    private SensorValue climateObservation(AutomationResourceBindingEntity binding, Catalog catalog, AuthenticatedUser owner,
+            LocalDateTime now, Map<String, Object> runtime, String key) {
+        runtime.remove(key + "_at");
+        runtime.remove(key + "_minutes");
         if (binding == null) return null;
         var status = resolveResourceStatus(binding, catalog);
-        if (!status.ready() || status.connectionWarning()) return null;
+        if (!status.ready()) return null;
+        int minutes = climateMinutes(binding, catalog);
+        runtime.put(key + "_minutes", minutes);
+        boolean available = !status.connectionWarning();
         SensorValue value;
         if (AutomationData.SOURCE_ZIGBEE_DEVICE.equals(binding.getSourceType())) {
             var observation = zigbeeFacade.controlObservation(owner, catalog.coordinatorPublicByInternal.get(binding.getZigbeeCoordinatorId()),
                     binding.getZigbeeIeeeAddress(), binding.getZigbeeProperty());
-            value = observation == null || !observation.online() ? null : new SensorValue(asDouble(observation.value()), observation.observedAt());
+            if (observation == null) return null;
+            available &= observation.online();
+            value = new SensorValue(asDouble(observation.value()), observation.observedAt());
         } else value = readSensorValue(binding, catalog);
-        return value == null || value.value() == null || !Double.isFinite(value.value()) || value.ts() == null || value.ts().isAfter(now) || isStale(value.ts(), now) ? null : value;
+        if (value == null || value.value() == null || !Double.isFinite(value.value()) || value.ts() == null || value.ts().isAfter(now)) return null;
+        runtime.put(key + "_at", value.ts().toInstant(ZoneOffset.UTC).toString());
+        return !available || value.ts().isBefore(now.minusMinutes(minutes)) ? null : value;
     }
 
     private void evaluateRoomClimate(
@@ -3577,7 +3601,7 @@ public class AutomationFacade {
 
     private AutomationData.ResourceBinding toBindingData(AutomationResourceBindingEntity binding, Catalog catalog) {
         ResourceStatus status = resolveResourceStatus(binding, catalog);
-        ConnectionStatus connectionStatus = connectionStatus(binding.getRole(), status, nowUtc());
+        ConnectionStatus connectionStatus = connectionStatus(binding, catalog, status, nowUtc());
         return new AutomationData.ResourceBinding(
                 binding.getId(),
                 binding.getScopeType(),
@@ -5387,7 +5411,7 @@ public class AutomationFacade {
         return ts == null || ts.isBefore(now.minusMinutes(settings.getStaleSensorMinutes()));
     }
 
-    private ConnectionStatus connectionStatus(String role, ResourceStatus status, LocalDateTime now) {
+    private ConnectionStatus connectionStatus(AutomationResourceBindingEntity binding, Catalog catalog, ResourceStatus status, LocalDateTime now) {
         if (status == null || !status.ready()) {
             return new ConnectionStatus(null, null);
         }
@@ -5395,9 +5419,11 @@ public class AutomationFacade {
             return new ConnectionStatus("warning", "нет связи");
         }
         LocalDateTime lastSeenAt = status.ts();
-        int offlineMinutes = isDashboardSensorRole(role)
-                ? settings.getSensorOfflineMinutes()
-                : settings.getResourceOfflineMinutes();
+        String role = binding.getRole();
+        int offlineMinutes = isSwitchRole(role) ? settings.getSwitchOfflineMinutes()
+                : AutomationData.ROLE_AIR_TEMPERATURE_SENSOR.equals(role) || AutomationData.ROLE_AIR_HUMIDITY_SENSOR.equals(role)
+                ? Math.max(settings.getSensorOfflineMinutes(), climateMinutes(binding, catalog))
+                : isDashboardSensorRole(role) ? settings.getSensorOfflineMinutes() : settings.getResourceOfflineMinutes();
         if (lastSeenAt == null || lastSeenAt.isBefore(now.minusMinutes(offlineMinutes))) {
             return new ConnectionStatus("warning", "нет связи");
         }

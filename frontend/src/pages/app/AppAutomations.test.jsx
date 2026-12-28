@@ -81,6 +81,22 @@ describe('AppAutomations', () => {
     vi.unstubAllGlobals();
   });
 
+  it('shows the reading time, its validity and missing input for the selected climate', async () => {
+    const data = overview();
+    const zone = data.farms[0].greenhouses[0];
+    zone.scenarios[0].config = { ...scenarioConfig, exhaust_mode: 'temperature_and_humidity' };
+    zone.states = [{ scenario_type: 'BOX_CLIMATE', status: 'stale', runtime: {
+      air_humidity_at: '2026-12-28T10:00:00Z', air_humidity_minutes: 45, air_temperature_minutes: 15,
+      exhaust_unavailable_reason: 'Нет актуальной влажности воздуха',
+    } }];
+    fetchFarmsOverview.mockResolvedValue(data);
+    render(<MemoryRouter><AppAutomations /></MemoryRouter>);
+    expect(await screen.findByText(/учитываем 45 мин/)).toHaveTextContent('Влажность воздуха');
+    expect(screen.getByText(/учитываем 15 мин/)).toHaveTextContent('Нет данных');
+    expect(document.querySelector('time[datetime="2026-12-28T10:00:00Z"]')).toBeInTheDocument();
+    expect(screen.getByText(/Нет актуальной влажности воздуха/)).toBeInTheDocument();
+  });
+
   it('keeps all personal rules at the bottom independently of the selected greenhouse', async () => {
     fetchFarmsOverview.mockResolvedValue(multiOverview());
     personalRules = [personalRule('watering-3', 'Полив через день', 'BOX', 3), personalRule('seedling-check', 'Осмотр рассады', 'BOX', 2), personalRule('farm-check', 'Обход фермы', 'ROOM', 1)];
@@ -105,6 +121,7 @@ describe('AppAutomations', () => {
     personalRules = [personalRule('watering-3', 'Полив через день', 'BOX', 3)];
     render(<MemoryRouter initialEntries={['/app/automations/?rule=watering-3']}><AppAutomations /></MemoryRouter>);
     await screen.findByText('Запусков пока нет');
+    await waitFor(() => expect(ruleRequest.mock.calls.some(([path]) => path?.startsWith('/preview'))).toBe(true));
     ruleRequest.mockImplementation(async (path = '') => {
       if (!path) return personalRules.map(rule => ({ ...rule }));
       if (path.endsWith('/history')) return [{ id: 'later', startedAt: '2026-12-27T09:00', reason: 'Полив завершён' }];
@@ -127,6 +144,7 @@ describe('AppAutomations', () => {
     expect(ruleRequest.mock.calls.some(([path]) => path?.includes('/enabled'))).toBe(false);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Закрыть' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByLabelText('Настройки теплицы')).toHaveValue('3');
   });
 
   it('does not request details for an unknown or foreign rule identifier in the URL', async () => {

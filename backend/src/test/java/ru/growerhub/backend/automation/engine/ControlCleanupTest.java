@@ -23,7 +23,7 @@ class ControlCleanupTest {
         doAnswer(call -> { row.status = "pending"; row.requestedAt = LocalDateTime.of(2026, 10, 22, 9, 0); return null; })
                 .when(users).lockAccount(1);
         when(demands.findById(row.id)).thenReturn(Optional.of(row));
-        var settings = new ControlSettings(1000, 30, 120, 120, 10, 20, 200, 1, 100, 1, 86400, 900, 16, 90, 90, 200, 3600000);
+        var settings = new ControlSettings(1000, 30, 120, 120, 10, 20, 200, 1, 100, 1, 86400, 900, 16, 90, 90, 200, 3600000, 10);
         new ControlService(demands, channels, null, null, null, null, null, settings, users, null, null, new ObjectMapper(),
                 Clock.fixed(Instant.parse("2026-10-22T09:00:00Z"), ZoneOffset.UTC), mock(FarmExecutionService.class)).maintain();
         verify(demands, never()).delete(any(ControlDemandEntity.class));

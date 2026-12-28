@@ -26,3 +26,14 @@
 }
 
 .climate-settings-fields > p { grid-column: 1 / -1; margin: 0; color: var(--text-2); font-size: 12px; line-height: 1.5; }
+
+.climate-readings {
+  grid-column: 1 / -1;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.climate-readings time { color: var(--text-1); white-space: nowrap; }
+.climate-readings strong { display: block; color: var(--text-1); }

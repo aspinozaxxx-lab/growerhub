@@ -526,6 +526,8 @@ class RulePriorityIntegrationTest extends IntegrationTestBase {
     }
 
     @Test void climateWarningsApplyOnlyToTheOutputWhoseInputIsMissing() {
+        var off = automation.getControl(target.id(), owner).policy();
+        automation.setControlPolicy(target.id(), new ControlData.Policy(off.revision(), off.bindingToken(), "OFF", "OFF"), owner);
         humidityClimate(true); climateFacts(35d, 75d); automation.evaluateDemoOwner(owner.id()); driveControls();
         clock.value = START.plusSeconds(1200);
         recordSwitch(source, "ON"); recordSwitch(target, "ON"); climateFacts(null, 76d);
@@ -540,6 +542,64 @@ class RulePriorityIntegrationTest extends IntegrationTestBase {
         assertThat(control.sourceType()).isEqualTo("emergency");
         assertThat(control.warning()).contains("влажности");
         assertThat(control.desiredValue()).isEqualTo("OFF");
+        verifyNoInteractions(mqtt);
+    }
+
+    @Test void missedLightReportDoesNotInterruptHumidityOrIssueAStop() {
+        exhaustClimate("temperature_and_humidity", true);
+        climateFacts(20d, 65d); automation.evaluateDemoOwner(owner.id()); driveControls();
+        automation.saveRule(null, new Save(null, true, airflowPulse()), owner);
+        startRules(); driveControls();
+        fanCommands.clear();
+        clock.value = START.plusSeconds(125);
+        recordSwitch(target, "ON"); climateFacts(20d, 65d);
+        automation.evaluateDemoOwner(owner.id()); startRules(); driveControls();
+        var control = automation.getControl(target.id(), owner);
+        assertThat(control.sourceType()).isEqualTo("scenario");
+        assertThat(control.warning()).contains("свежих");
+        assertThat(control.desiredValue()).isEqualTo("ON");
+        assertThat(control.actualConfirmed()).isTrue();
+        assertThat(fanCommands).isEmpty();
+        climateFacts(20d, 50d); automation.evaluateDemoOwner(owner.id()); driveControls();
+        assertThat(current(target)).isEqualTo("OFF");
+        verifyNoInteractions(mqtt);
+    }
+
+    @Test void climateFanKeepsConfirmedOnThroughDayLongGapThenReleasesAfterRecovery() {
+        exhaustClimate("temperature_and_humidity", true);
+        climateFacts(20d, 65d); automation.evaluateDemoOwner(owner.id()); driveControls();
+        assertThat(current(target)).isEqualTo("ON");
+        fanCommands.clear();
+        clock.value = START.plusSeconds(910);
+        automation.evaluateDemoOwner(owner.id()); driveControls();
+        var status = automation.getControl(target.id(), owner);
+        assertThat(status.sourceType()).isEqualTo("emergency");
+        assertThat(status.desiredValue()).isEqualTo("ON");
+        assertThat(status.warning()).contains("влажности");
+        assertThat(status.actualConfirmed()).isFalse();
+        clock.value = START.plusSeconds(90000);
+        recordSwitch(target, "ON"); automation.evaluateDemoOwner(owner.id()); driveControls();
+        assertThat(automation.getControl(target.id(), owner).actualConfirmed()).isTrue();
+        assertThat(fanCommands).isEmpty();
+        climateFacts(20d, 55d); automation.evaluateDemoOwner(owner.id()); driveControls();
+        assertThat(automation.getControl(target.id(), owner).warning()).isNull();
+        assertThat(current(target)).isEqualTo("OFF");
+        assertThat(fanCommands).containsExactly("OFF");
+        verifyNoInteractions(mqtt);
+    }
+
+    @Test void missingClimateDoesNotStartStoppedFanAndValidHoldStillWorks() {
+        humidityClimate(true); climateFacts(23d, 55d); automation.evaluateDemoOwner(owner.id()); driveControls();
+        clock.value = START.plusSeconds(1000);
+        recordSwitch(source, "ON"); recordSwitch(target, "OFF"); automation.evaluateDemoOwner(owner.id()); driveControls();
+        assertThat(automation.getControl(target.id(), owner).desiredValue()).isEqualTo("OFF");
+        automation.saveRule(null, new Save(null, true, airflowPulse()), owner);
+        startRules(); driveControls();
+        assertThat(automation.getControl(target.id(), owner).sourceType()).isEqualTo("rule");
+        assertThat(current(target)).isEqualTo("ON");
+        clock.value = START.plusSeconds(1182);
+        recordSwitch(source, "ON"); recordSwitch(target, "ON"); startRules(); driveControls();
+        assertThat(current(target)).isEqualTo("OFF");
         verifyNoInteractions(mqtt);
     }
 

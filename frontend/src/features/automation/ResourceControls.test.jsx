@@ -12,6 +12,16 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); });
 const show = () => render(<ResourceControls resources={[resource]} refreshKey="farm" scopeName="Теплица" />);
 
 describe('ResourceControls', () => {
+  it('distinguishes a missing rule input from an actual fallback or a confirmed switch', async () => {
+    snapshot = [{ ...active, sourceType: 'scenario', sourceName: 'Климат', actualConfirmed: false,
+      actualAt: '2026-12-28T11:00:00Z', warning: '«Проветривание»: Нет свежих показаний датчика' }];
+    show();
+    expect(await screen.findByRole('status')).toHaveTextContent('Управление продолжается по другому сценарию.');
+    expect(screen.getByText('Нет свежего подтверждения устройства')).toBeInTheDocument();
+    expect(screen.getByText(/Последнее показание/)).toBeInTheDocument();
+    expect(screen.queryByText(/Аварийное состояние/)).toBeNull();
+  });
+
   it('saves the reviewed policy revision and keeps an emergency warning visible during manual control', async () => {
     const policy = { revision: 4, bindingToken: 'device-version', baseline: 'OFF', emergency: 'ON' };
     snapshot = [{ ...active, policy, sourceType: 'manual', sourceName: 'Ручное управление', warning: 'Нет актуальной температуры теплицы' }];

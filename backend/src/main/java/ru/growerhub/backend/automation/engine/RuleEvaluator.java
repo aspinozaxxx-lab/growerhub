@@ -261,7 +261,7 @@ public class RuleEvaluator {
                 "repeatHoldWhileLightOn", Map.of("kind", "rule", "payload", Map.of("enabled", false,
                 "definition", Map.of("version", 3, "name", "Проветривание при включённом свете", "scopeType", "BOX", "scopeId", "$greenhouseId",
                         "trigger", Map.of("type", "repeat_while", "seconds", 1800, "first", "immediate", "onConditionLoss", "release"),
-                        "condition", Map.of("type", "sensor", "resourceId", "$lightResourceId", "op", "eq", "value", "ON", "maxAgeSeconds", Math.min(controls.freshnessSeconds(), settings.maxFreshnessSeconds())),
+                        "condition", Map.of("type", "sensor", "resourceId", "$lightResourceId", "op", "eq", "value", "ON", "maxAgeSeconds", Math.min(controls.switchInputMinutes() * 60, settings.maxFreshnessSeconds())),
                         "actions", List.of(Map.of("type", "hold", "resourceId", "$exhaustResourceId", "value", "ON", "durationSeconds", 180,
                                 "priority", Math.min(controls.maxRulePriority(), Math.max(controls.minRulePriority(), controls.scenarioPriority() + 1)))),
                         "cooldownSeconds", settings.minCooldownSeconds())))));

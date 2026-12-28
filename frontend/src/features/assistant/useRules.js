@@ -32,7 +32,7 @@ export default function useRules({ refreshKey, selectedId, onClose }) {
   async function run(action, close = true, ruleId = null) {
     if (locked.current) return;
     locked.current = true; setBusy(true); setError(''); setErrorRuleId(ruleId);
-    try { await action(); await load(); if (live.current && close) onClose(); }
+    try { await action(); await load(); if (live.current && close) onClose(selected); }
     catch (e) {
       if (live.current) setError(e.message);
       if (!close && live.current) await load().catch(() => {});

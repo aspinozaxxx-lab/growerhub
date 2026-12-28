@@ -1,4 +1,5 @@
 import { translateApp } from '../../locales/i18n';
+import { formatDateTimeDDMMYYYY } from '../../utils/formatters';
 import './ClimateScenarioFields.css';
 
 const CLIMATE_FIELD_DEFINITIONS = [
@@ -8,7 +9,24 @@ const CLIMATE_FIELD_DEFINITIONS = [
   ['ac_clear_below_c', 'Снять запрос ниже, °C'],
 ];
 
-export function ClimateScenarioFields({ config, onChange, readiness, runtime }) {
+export function ClimateReadings({ runtime, issue }) {
+  const rows = [['air_humidity', 'Влажность воздуха'], ['air_temperature', 'Температура воздуха']]
+    .filter(([key]) => runtime?.[`${key}_minutes`]);
+  if (!rows.length && !issue) return null;
+  return <div className="climate-readings">
+    {rows.map(([key, label]) => {
+      const at = runtime[`${key}_at`];
+      return <div key={key}>
+        <span>{translateApp(label)}</span>{' '}
+        {at ? <time dateTime={at}>{formatDateTimeDDMMYYYY(at)}</time> : translateApp('Нет данных')}
+        {' · '}{translateApp('учитываем {{minutes}} мин', { minutes: runtime[`${key}_minutes`] })}
+      </div>;
+    })}
+    {issue && <strong role="status">{translateApp(issue)}</strong>}
+  </div>;
+}
+
+export function ClimateScenarioFields({ config, onChange, readiness, runtime, issue }) {
   const humidityOnly = config?.exhaust_mode === 'humidity';
   const combined = config?.exhaust_mode === 'temperature_and_humidity';
   const usesHumidity = humidityOnly || combined;
@@ -18,6 +36,7 @@ export function ClimateScenarioFields({ config, onChange, readiness, runtime }) 
   };
   return (
     <div className="climate-settings-fields">
+      <ClimateReadings runtime={runtime} issue={usesHumidity ? null : issue} />
       <label><span>{translateApp('Обдув по')}</span><select value={usesHumidity ? config.exhaust_mode : 'temperature'} onChange={event => onChange('exhaust_mode', event.target.value)}>
         <option value="temperature">{translateApp('Температуре')}</option>
         <option value="humidity">{translateApp('Влажности воздуха')}</option>

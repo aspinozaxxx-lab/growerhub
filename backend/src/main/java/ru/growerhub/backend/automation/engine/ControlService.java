@@ -56,7 +56,7 @@ public class ControlService {
         var warnings = automation.getObject().controlInputWarnings(user);
         var sources = automation.getObject().configuredControlSources(user);
         return snapshot.resources.values().stream().filter(this::switchChannel)
-                .sorted(Comparator.comparing(ResourceBinding::id)).map(r -> status(r, user, warnings.get(r.id()), sources.getOrDefault(r.id(), List.of()))).toList();
+                .sorted(Comparator.comparing(ResourceBinding::id)).map(r -> status(r, user, warnings.getOrDefault(r.id(), Map.of()), sources.getOrDefault(r.id(), List.of()))).toList();
     }
     public Status get(Integer resourceId, AuthenticatedUser user) { return status(resource(resourceId, user), user); }
     public boolean awaitingHardware(AuthenticatedUser user, Set<Integer> resources) {
@@ -201,19 +201,11 @@ public class ControlService {
     private void reconcile(AuthenticatedUser user) {
         var snapshot = snapshot(user);
         var warnings = automation.getObject().controlInputWarnings(user);
-        for (var r : snapshot.resources.values()) if (switchChannel(r) && execution.mayRunScope(r.scopeType(), r.scopeId())) {
-            boolean enabled = snapshot.enabled.getOrDefault(r.id(), false);
-            var policy = policy(r); String warning = enabled ? warnings.get(r.id()) : null;
-            persistent(r, user, warning == null ? "baseline" : "emergency", r.id().toString(), "policy:" + target(r),
-                    warning == null ? "Базовый режим" : "Аварийный режим",
-                    !enabled ? "Ферма или теплица выключена" : warning == null ? "Между действиями сценариев" : warning,
-                    warning == null ? 0 : settings.emergencyPriority(),
-                    value(r, !enabled ? "OFF" : warning == null ? policy.baseline() : policy.emergency()), write(policy));
-        }
         var all = demands.currentForOwner(user.id(), LIVE);
         for (var d : all) {
             var r = snapshot.resources.get(d.resourceId);
             if (r!=null && !execution.mayRunScope(r.scopeType(),r.scopeId())) continue;
+            if (isPolicy(d) && r != null && switchChannel(r) && Objects.equals(d.bindingFingerprint, binding(r))) continue;
             // Arenda ogranichena dlya otkata staroj versii; novyj worker vosstanavlivaet yavnuju cel iz BD.
             if ("rule".equals(d.sourceType) && "baseline".equals(d.kind) && r != null && switchChannel(r)
                     && Objects.equals(d.bindingFingerprint, binding(r)) && snapshot.enabled.getOrDefault(r.id(), false) && sourceValid(d))
@@ -230,9 +222,22 @@ public class ControlService {
         for (var entry : targets.entrySet()) {
             var r = entry.getValue();
             if (!execution.mayRunScope(r.scopeType(),r.scopeId())) continue;
-            var live = all.stream().filter(d -> current(d) && entry.getKey().equals(d.targetKey)).sorted(ORDER).toList();
             var channel = channels.findByUserIdAndTargetKey(user.id(), entry.getKey()).orElse(null);
-            if (live.isEmpty()) { if (channel != null && !"error".equals(channel.status)) idle(channel); continue; }
+            boolean enabled = snapshot.enabled.getOrDefault(r.id(), false);
+            var issues = enabled ? warnings.getOrDefault(r.id(), Map.of()) : Map.<String, String>of();
+            var candidates = all.stream().filter(d -> current(d) && entry.getKey().equals(d.targetKey)
+                    && !isPolicy(d) && !issues.containsKey(d.sourceId)).toList();
+            // Proverka propavshego vhoda otnositsya k istochniku. Ruchnoj rezhim ne skryvaet avariyu.
+            boolean emergency = !issues.isEmpty() && candidates.stream().noneMatch(d -> !"manual".equals(d.sourceType));
+            var policy = policy(r);
+            boolean keep = emergency && keepClimateFan(r, user, channel, policy, issues);
+            var fallback = persistent(r, user, emergency ? "emergency" : "baseline", r.id().toString(), "policy:" + target(r),
+                    emergency ? "Аварийный режим" : "Базовый режим",
+                    !enabled ? "Ферма или теплица выключена" : keep ? "Обдув продолжается до свежих показаний"
+                            : emergency ? warning(issues) : "Между действиями сценариев",
+                    emergency ? settings.emergencyPriority() : 0,
+                    value(r, !enabled ? "OFF" : keep ? "ON" : emergency ? policy.emergency() : policy.baseline()), write(policy));
+            var live = Stream.concat(candidates.stream(), Stream.of(fallback)).sorted(ORDER).toList();
             var winner = live.getFirst();
             for (var d : live) {
                 if (!d.id.equals(winner.id) && d.confirmedAt != null && "hold".equals(d.kind) && !same(read(d.valueJson), read(winner.valueJson))) {
@@ -250,7 +255,12 @@ public class ControlService {
             boolean changed = !Objects.equals(channel.winnerId, winner.id) || !Objects.equals(channel.valueJson, winner.valueJson)
                     || !Objects.equals(channel.bindingFingerprint, binding(r)) || channel.revision == 0
                     || "error".equals(channel.status) && !"error".equals(winner.status);
-            if (changed) prepare(channel, winner, r);
+            if (changed && keep && winner == fallback) {
+                // Sohranyaem ishodnyj fakt, ne vklyuchaem ventilyator povtorno po staromu izmereniyu.
+                channel.winnerId = winner.id; channel.revision++; channel.commandId = null;
+                channel.dispatchAt = null; channel.requestedAt = winner.requestedAt;
+                winner.confirmedAt = channel.confirmedAt; winner.status = "active";
+            } else if (changed) prepare(channel, winner, r);
             if ("error".equals(winner.status)) {
                 channel.status = "error"; channel.error = winner.error;
                 channels.save(channel); continue;
@@ -357,10 +367,31 @@ public class ControlService {
         d.ackDeadlineAt = now().plusSeconds(settings.ackSeconds()); return demands.saveAndFlush(d);
     }
     private void release(ControlDemandEntity d, String reason) { d.status = "released"; d.reason = reason; demands.save(d); }
-    private void persistent(ResourceBinding r, AuthenticatedUser user, String type, String sourceId, String key,
+    private static boolean isPolicy(ControlDemandEntity d) {
+        return "baseline".equals(d.sourceType) || "emergency".equals(d.sourceType);
+    }
+    private static String warning(Map<String, String> issues) {
+        return issues.isEmpty() ? null : String.join(" · ", issues.values());
+    }
+    private boolean keepClimateFan(ResourceBinding r, AuthenticatedUser user, ControlChannelEntity channel,
+            Policy policy, Map<String, String> issues) {
+        if (!"EXHAUST_SWITCH".equals(r.role()) || policy.revision() != 0 || !r.ready()
+                || channel == null || !"confirmed".equals(channel.status) || channel.confirmedAt == null
+                || !Objects.equals(channel.bindingFingerprint, binding(r)) || channel.winnerId == null
+                || !same(read(channel.valueJson), value(r, "ON"))) return false;
+        var source = "BOX:" + r.scopeId() + ":BOX_CLIMATE";
+        if (!issues.containsKey(source)) return false;
+        var previous = demands.findById(channel.winnerId).orElse(null);
+        if (previous == null || !("scenario".equals(previous.sourceType) && source.equals(previous.sourceId)
+                || "emergency".equals(previous.sourceType) && write(policy).equals(previous.sourceFingerprint))) return false;
+        var observed = observation(r, user);
+        return observed == null || observed.observedAt() == null || observed.observedAt().isBefore(channel.confirmedAt)
+                || observed.value() == null || same(observed.value(), value(r, "ON"));
+    }
+    private ControlDemandEntity persistent(ResourceBinding r, AuthenticatedUser user, String type, String sourceId, String key,
             String name, String reason, int priority, Object value, String fingerprint) {
         var d = demands.findByUserIdAndSourceKey(user.id(), key).orElse(null);
-        if (d == null) { add(r, user, type, sourceId, key, name, reason, priority, value, null, "baseline", fingerprint, now().plusSeconds(settings.baselineTtlSeconds())); return; }
+        if (d == null) return add(r, user, type, sourceId, key, name, reason, priority, value, null, "baseline", fingerprint, now().plusSeconds(settings.baselineTtlSeconds()));
         boolean unchanged = Objects.equals(d.bindingFingerprint, binding(r)) && Objects.equals(d.sourceFingerprint, fingerprint)
                 && same(read(d.valueJson), value) && d.priority == priority && Objects.equals(d.sourceType, type) && Objects.equals(d.sourceId, sourceId);
         if (unchanged && current(d) && (d.validUntil == null || !d.validUntil.isAfter(now().plusSeconds(settings.baselineTtlSeconds() / 2)))) {
@@ -368,15 +399,15 @@ public class ControlService {
         }
         if (unchanged && "error".equals(d.status)) {
             var observed = observation(r, user);
-            if (!fresh(observed) || d.ackDeadlineAt == null || !observed.observedAt().isAfter(d.ackDeadlineAt)) return;
+            if (!fresh(observed) || d.ackDeadlineAt == null || !observed.observedAt().isAfter(d.ackDeadlineAt)) return d;
         } else if (unchanged && LIVE.contains(d.status)) {
             if (!Objects.equals(d.reason, reason)) { d.reason = reason; demands.save(d); }
-            return;
+            return d;
         }
         d.revision++; d.resourceId = r.id(); d.bindingFingerprint = binding(r); d.sourceFingerprint = fingerprint;
         d.sourceType = type; d.sourceId = sourceId; d.sourceName = name; d.reason = reason; d.priority = priority;
         d.valueJson = write(value); d.status = "pending"; d.error = null; d.requestedAt = now(); d.confirmedAt = null;
-        d.expiresAt = null; d.validUntil = now().plusSeconds(settings.baselineTtlSeconds()); d.ackDeadlineAt = now().plusSeconds(settings.ackSeconds()); demands.save(d);
+        d.expiresAt = null; d.validUntil = now().plusSeconds(settings.baselineTtlSeconds()); d.ackDeadlineAt = now().plusSeconds(settings.ackSeconds()); return demands.save(d);
     }
     private boolean current(ControlDemandEntity d) { return LIVE.contains(d.status) || "error".equals(d.status) && "baseline".equals(d.kind); }
     private boolean sourceValid(ControlDemandEntity d) {
@@ -399,15 +430,16 @@ public class ControlService {
     }
     public String scenarioFingerprint(AutomationScenarioConfigEntity c) { return digest(c.getId() + ":" + c.isEnabled() + ":" + c.getConfigJson() + ":" + c.getUpdatedAt()); }
     private Status status(ResourceBinding r, AuthenticatedUser user) {
-        return status(r, user, automation.getObject().controlInputWarnings(user).get(r.id()));
+        return status(r, user, automation.getObject().controlInputWarnings(user).getOrDefault(r.id(), Map.of()));
     }
-    private Status status(ResourceBinding r, AuthenticatedUser user, String warning) {
+    private Status status(ResourceBinding r, AuthenticatedUser user, Map<String,String> warning) {
         return status(r, user, warning, automation.getObject().configuredControlSources(user).getOrDefault(r.id(), List.of()));
     }
-    private Status status(ResourceBinding r, AuthenticatedUser user, String warning, List<Source> sources) {
+    private Status status(ResourceBinding r, AuthenticatedUser user, Map<String,String> issues, List<Source> sources) {
+        String warning = warning(issues);
         var all = demands.currentForTarget(user.id(), target(r), LIVE).stream().filter(d ->
                 (d.expiresAt == null || d.expiresAt.isAfter(now())) && (d.validUntil == null || d.validUntil.isAfter(now()))
-                        && Objects.equals(d.bindingFingerprint, binding(r)) && sourceValid(d))
+                        && !issues.containsKey(d.sourceId) && Objects.equals(d.bindingFingerprint, binding(r)) && sourceValid(d))
                 .sorted(ORDER).toList();
         var channel = channels.findByUserIdAndTargetKey(user.id(), target(r)).orElse(null);
         var winner = all.isEmpty() ? channel != null && "error".equals(channel.status) && channel.winnerId != null
